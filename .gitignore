@@ -1,0 +1,15 @@
+# KAT SDK (proprietary, every user extracts it from their own download)
+*.unitypackage
+lib/
+
+# Logs and recordings (may contain device serial numbers)
+*.log
+*.csv
+
+# Build output (the layer DLL goes into GitHub Releases, not the repo)
+openxr-layer/build/
+openxr-layer/bin/
+
+__pycache__/
+*.pyc
+.venv/
