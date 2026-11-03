@@ -8,7 +8,8 @@
 
 constexpr uint32_t kKatShmMagic = 0x5854414B;  // 'KATX'
 constexpr uint32_t kKatShmVersion = 5;
-constexpr uint32_t kKatFlagTouch = 1;  // also report thumbstick/touch while walking (thumb rests on the stick)
+constexpr uint32_t kKatFlagTouch = 1;    // also report thumbstick/touch while walking (thumb rests on the stick)
+constexpr uint32_t kKatFlagGesture = 2;  // holding both thumbstick clicks for 1 s turns walking off/on
 
 struct KatShm {
     uint32_t magic;

@@ -5,6 +5,7 @@ Keep 'Monitor vJoy' or 'joy.cpl' (Game Controllers -> Properties) open meanwhile
 
 --loop repeats the movement until Ctrl+C so you can watch the test window at leisure.
 """
+
 import argparse
 import math
 import os
@@ -49,8 +50,11 @@ def main():
         dev = VJoyDevice(args.id, args.dll)
     except VJoyError as e:
         sys.exit(_("ERROR: {e}").format(e=e))
-    print(_("vJoy device {id}: axes X/Y present, maximum {max}, buttons {n}").format(
-        id=dev.id, max=dev.axis_max, n=dev.buttons))
+    print(
+        _("vJoy device {id}: axes X/Y present, maximum {max}, buttons {n}").format(
+            id=dev.id, max=dev.axis_max, n=dev.buttons
+        )
+    )
     if args.loop:
         print(_("Looping, Ctrl+C quits."))
     try:

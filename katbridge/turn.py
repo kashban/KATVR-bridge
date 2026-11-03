@@ -1,4 +1,5 @@
 """Treadmill body yaw -> rotation axis, and standing detection (pure computation)."""
+
 import math
 from dataclasses import dataclass
 
@@ -14,21 +15,21 @@ def wrap_deg(d: float) -> float:
 
 @dataclass
 class YawConfig:
-    mode: str = "rate"          # rate = body turn speed -> axis; offset = deviation from the reference
-    rate_max: float = 180.0     # deg/s for full axis deflection (rate)
+    mode: str = "rate"  # rate = body turn speed -> axis; offset = deviation from the reference
+    rate_max: float = 180.0  # deg/s for full axis deflection (rate)
     rate_deadzone: float = 4.0  # deg/s, below this no rotation (sensor noise, rocking)
     offset_range: float = 60.0  # degrees of deviation for full deflection (offset)
     offset_deadzone: float = 8.0
     gain: float = 1.0
     invert: bool = False
-    smooth_tau: float = 0.05    # s
+    smooth_tau: float = 0.05  # s
 
 
 class YawMapper:
     """rate:   If the body turns at v deg/s, the axis deflects by v*gain/rate_max.
-               With a matching in-game sensitivity the character follows the body (tune gain/rate_max).
-       offset: Axis ~ deviation of the body from the reference direction (at start / after recenter()).
-               While the body stays turned, the character keeps turning."""
+            With a matching in-game sensitivity the character follows the body (tune gain/rate_max).
+    offset: Axis ~ deviation of the body from the reference direction (at start / after recenter()).
+            While the body stays turned, the character keeps turning."""
 
     def __init__(self, cfg: YawConfig):
         self.cfg = cfg
@@ -56,8 +57,13 @@ class YawMapper:
         if c.mode == "offset":
             off = wrap_deg(yaw - self._ref)
             mag = abs(off)
-            target = 0.0 if mag < c.offset_deadzone else \
-                math.copysign(clamp((mag - c.offset_deadzone) / (c.offset_range - c.offset_deadzone), 0.0, 1.0), off)
+            target = (
+                0.0
+                if mag < c.offset_deadzone
+                else math.copysign(
+                    clamp((mag - c.offset_deadzone) / (c.offset_range - c.offset_deadzone), 0.0, 1.0), off
+                )
+            )
         else:
             if dt <= 0:
                 return self._out
@@ -66,8 +72,11 @@ class YawMapper:
                 self._rate += (rate - self._rate) * (1.0 - math.exp(-dt / c.smooth_tau))
                 rate = self._rate
             mag = abs(rate)
-            target = 0.0 if mag < c.rate_deadzone else \
-                math.copysign(clamp((mag - c.rate_deadzone) / (c.rate_max - c.rate_deadzone), 0.0, 1.0), rate)
+            target = (
+                0.0
+                if mag < c.rate_deadzone
+                else math.copysign(clamp((mag - c.rate_deadzone) / (c.rate_max - c.rate_deadzone), 0.0, 1.0), rate)
+            )
         out = clamp(target * c.gain, -1.0, 1.0)
         self._out = -out if c.invert else out
         return self._out

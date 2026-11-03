@@ -18,6 +18,11 @@
 // xrLocateSpace(s)). The game takes this for real room-scale walking. In xrEndFrame, T is subtracted
 // from the world-space layer poses again so the runtime does not "correct back" the image. T is stored
 // per display time so that locating and submitting the same frame match.
+//
+// Gesture (flag kKatFlagGesture): the layer adds its own action set to the game's (bindings for both
+// thumbstick clicks and haptics, appended in xrSuggestInteractionProfileBindings / xrAttachSessionActionSets /
+// xrSyncActions). Holding both clicks for 1 s turns walking off or on; the controllers vibrate twice for off
+// and once for on. Turning on also realigns the direction (look forward over your body when doing it).
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -44,8 +49,10 @@ namespace {
 constexpr const char* kLayerName = "XR_APILAYER_KATBRIDGE_walk";
 constexpr float kPi = 3.14159265358979f;
 constexpr ULONGLONG kStaleMs = 300;
-constexpr ULONGLONG kLostMs = 2000;  // drop the alignment only after a data gap this long
-constexpr double kAutoSignThreshold = 400.0;  // sum of dHead*dBody in deg^2 before deciding
+constexpr ULONGLONG kLostMs = 2000;            // drop the alignment only after a data gap this long
+constexpr double kAutoSignThreshold = 400.0;   // sum of dHead*dBody in deg^2 before deciding
+constexpr XrTime kGestureHoldNs = 1000000000;  // both thumbstick clicks held this long = walking off/on
+constexpr XrTime kPulseGapNs = 250000000;      // between the two "off" vibrations
 
 enum : uint8_t { kVec2 = 1, kX = 2, kY = 4, kOther = 8, kStickTouch = 16 };
 
@@ -90,13 +97,17 @@ struct Layer {
     PFN_xrDestroySpace destroySpace = nullptr;
     PFN_xrLocateViews locateViews = nullptr;
     PFN_xrEndFrame endFrame = nullptr;
-    PFN_xrLocateSpaces locateSpaces = nullptr;     // OpenXR 1.1, optional
-    PFN_xrLocateSpaces locateSpacesKHR = nullptr;  // XR_KHR_locate_spaces, optional
+    PFN_xrLocateSpaces locateSpaces = nullptr;        // OpenXR 1.1, optional
+    PFN_xrLocateSpaces locateSpacesKHR = nullptr;     // XR_KHR_locate_spaces, optional
+    PFN_xrCreateActionSet createActionSet = nullptr;  // gesture, optional
+    PFN_xrAttachSessionActionSets attachActionSets = nullptr;
+    PFN_xrSyncActions syncActions = nullptr;
+    PFN_xrApplyHapticFeedback applyHaptic = nullptr;
 
     XrPath handPath[2] = {XR_NULL_PATH, XR_NULL_PATH};
     std::unordered_map<XrAction, std::unordered_map<XrPath, Bound>> actions;  // action -> profile -> bindings
     std::unordered_map<XrAction, XrActionSet> actionSet;                      // for xrDestroyActionSet
-    XrPath curProfile[2] = {XR_NULL_PATH, XR_NULL_PATH};                       // active profile per hand
+    XrPath curProfile[2] = {XR_NULL_PATH, XR_NULL_PATH};                      // active profile per hand
     std::map<std::pair<XrAction, XrPath>, LastOut> lastOut;
     uint32_t flags = 0;
 
@@ -139,6 +150,18 @@ struct Layer {
     } ring[32] = {};
     int ringPos = 0;
 
+    // gesture: own action set, added to the game's
+    bool gestureOk = false;  // functions loaded
+    XrActionSet gestSet = XR_NULL_HANDLE;
+    XrAction gestClick = XR_NULL_HANDLE, gestHaptic = XR_NULL_HANDLE;
+    bool gestAttached = false;  // attached to the current session
+    bool walkOff = false;       // walking turned off by the gesture
+    bool gestHolding = false;   // both clicks held ...
+    XrTime gestSince = 0;       // ... since
+    bool gestFired = false;     // toggled during this hold, wait for release
+    int pulsesLeft = 0;
+    XrTime nextPulse = 0;
+
     FILE* log = nullptr;
     FILE* frames = nullptr;
     ULONGLONG framesFlush = 0;
@@ -179,7 +202,8 @@ void Log(const char* fmt, ...) {
     fflush(g.log);
 }
 
-// Per-frame log for troubleshooting (only with debug = 1). tick = timestamp of the bridge value, matches bridge.py --log.
+// Per-frame log for troubleshooting (only with debug = 1). tick = timestamp of the bridge value, matches bridge.py
+// --log.
 void LogFrame(const KatShm& s, bool haveHead, float head, float rel, float relUsed, float xin, float yin, float xout,
               float yout) {
     if (!g.frames) {
@@ -188,9 +212,8 @@ void LogFrame(const KatShm& s, bool haveHead, float head, float rel, float relUs
         fprintf(g.frames, "tick;kat_yaw;have_head;head;offset;rel;rel_used;x_in;y_in;x_out;y_out;tx;tz\n");
         Log("Frame log opened.");
     }
-    fprintf(g.frames, "%llu;%.2f;%d;%.2f;%.2f;%.2f;%.2f;%.3f;%.3f;%.3f;%.3f;%.3f;%.3f\n",
-            (unsigned long long)s.tick_ms, s.kat_yaw, haveHead ? 1 : 0, head, g.offset, rel, relUsed, xin, yin, xout,
-            yout, g.T[0], g.T[1]);
+    fprintf(g.frames, "%llu;%.2f;%d;%.2f;%.2f;%.2f;%.2f;%.3f;%.3f;%.3f;%.3f;%.3f;%.3f\n", (unsigned long long)s.tick_ms,
+            s.kat_yaw, haveHead ? 1 : 0, head, g.offset, rel, relUsed, xin, yin, xout, yout, g.T[0], g.T[1]);
     ULONGLONG now = GetTickCount64();
     if (now >= g.framesFlush) {
         fflush(g.frames);
@@ -290,13 +313,16 @@ void UpdateKat() {
     }
     g.lastGoodMs = GetTickCount64();
     if (!g.live) {
-        Log("KAT data arriving (heading_mode=%u, hand=%u, yaw_sign=%d, trim=%.1fs, deadband=%.1f deg, smoothing=%.2fs).",
+        Log("KAT data arriving (heading_mode=%u, hand=%u, yaw_sign=%d, trim=%.1fs, deadband=%.1f deg, "
+            "smoothing=%.2fs).",
             s.heading_mode, s.hand, s.yaw_sign, s.trim_tau, s.rel_deadband, s.rel_tau);
         g.live = true;
         g.recenterSeen = s.recenter;
     }
     g.hand = s.hand == 1 ? 1 : 0;
     g.flags = s.flags;
+    if (!(g.flags & kKatFlagGesture)) g.walkOff = false;  // gesture switched off in the bridge: walking is on
+    if (g.walkOff) s.x = s.y = 0;
     if (g.spaceMode != (s.output_mode == 1)) {
         g.spaceMode = s.output_mode == 1;
         Log("Output: %s", g.spaceMode ? "shift play space" : "thumbstick");
@@ -495,7 +521,9 @@ void RecordBinding(XrAction action, XrPath profile, const char* profName, const 
     b.any |= kOther;
 }
 
-float Clamp1(float v) { return v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v; }
+float Clamp1(float v) {
+    return v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
+}
 
 // changedSinceLastSync/lastChangeTime for the reported value: changed if the runtime says so or the reported value
 // differs from the previous frame. Call only while holding g.mtx.
@@ -516,17 +544,130 @@ void MarkChanged(const XrActionStateGetInfo* info, float a, float b, XrBool32* c
     if (g.frameTime != 0) *lastChange = g.frameTime;
 }
 
+// ---- gesture ----
+
+// Creates the layer's own action set on the first binding suggestion. Call only while holding g.mtx.
+void CreateGestureActions(XrInstance instance) {
+    if (!g.gestureOk || g.gestSet != XR_NULL_HANDLE) return;
+    XrActionSetCreateInfo si{XR_TYPE_ACTION_SET_CREATE_INFO};
+    strcpy_s(si.actionSetName, "katbridge_gesture");
+    strcpy_s(si.localizedActionSetName, "KAT Bridge");
+    XrActionCreateInfo ai{XR_TYPE_ACTION_CREATE_INFO};
+    ai.countSubactionPaths = 2;
+    ai.subactionPaths = g.handPath;
+    bool ok = XR_SUCCEEDED(g.createActionSet(instance, &si, &g.gestSet));
+    ai.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+    strcpy_s(ai.actionName, "katbridge_onoff");
+    strcpy_s(ai.localizedActionName, "KAT Bridge walking on/off");
+    ok = ok && XR_SUCCEEDED(g.createAction(g.gestSet, &ai, &g.gestClick));
+    ai.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT;
+    strcpy_s(ai.actionName, "katbridge_feedback");
+    strcpy_s(ai.localizedActionName, "KAT Bridge feedback");
+    ok = ok && XR_SUCCEEDED(g.createAction(g.gestSet, &ai, &g.gestHaptic));
+    if (!ok) {
+        g.gestureOk = false;
+        Log("Gesture unavailable: cannot create the layer's actions.");
+    }
+}
+
+// Does the game bind a thumbstick in this profile? Then the profile also has thumbstick/click.
+bool HasThumbstick(XrInstance instance, const XrInteractionProfileSuggestedBinding* suggested) {
+    char buf[XR_MAX_PATH_LENGTH];
+    for (uint32_t i = 0; i < suggested->countSuggestedBindings; ++i) {
+        uint32_t len = 0;
+        if (XR_SUCCEEDED(g.pathToString(instance, suggested->suggestedBindings[i].binding, sizeof(buf), &len, buf)) &&
+            strstr(buf, "/input/thumbstick"))
+            return true;
+    }
+    return false;
+}
+
+void Vibrate(XrSession session, XrDuration ns) {
+    XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION};
+    v.duration = ns;
+    v.frequency = XR_FREQUENCY_UNSPECIFIED;
+    v.amplitude = 0.8f;
+    for (int h = 0; h < 2; ++h) {
+        XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO, nullptr, g.gestHaptic, g.handPath[h]};
+        g.applyHaptic(session, &hi, reinterpret_cast<const XrHapticBaseHeader*>(&v));
+    }
+}
+
+// Evaluates the thumbstick clicks after xrSyncActions. Call only while holding g.mtx.
+void GestureUpdate(XrSession session) {
+    const XrTime t = g.frameTime;
+    bool pressed[2] = {false, false};
+    for (int h = 0; h < 2; ++h) {
+        XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, g.gestClick, g.handPath[h]};
+        XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
+        pressed[h] = XR_SUCCEEDED(g.getBool(session, &gi, &st)) && st.isActive && st.currentState;
+    }
+    if (g.pulsesLeft > 0 && t >= g.nextPulse) {
+        Vibrate(session, 100000000);
+        --g.pulsesLeft;
+        g.nextPulse = t + kPulseGapNs;
+    }
+    if (!g.live || !(g.flags & kKatFlagGesture) || !pressed[0] || !pressed[1]) {
+        g.gestHolding = g.gestFired = false;
+        return;
+    }
+    if (!g.gestHolding) {
+        g.gestHolding = true;
+        g.gestSince = t;
+        return;
+    }
+    if (g.gestFired || t - g.gestSince < kGestureHoldNs) return;
+    g.gestFired = true;
+    g.walkOff = !g.walkOff;
+    if (g.walkOff) {
+        Vibrate(session, 100000000);  // off: two short pulses
+        g.pulsesLeft = 1;
+        g.nextPulse = t + kPulseGapNs;
+    } else {
+        Vibrate(session, 300000000);  // on: one long pulse
+        g.calibrated = false;         // and realign the direction
+    }
+    Log("Gesture: walking %s", g.walkOff ? "off" : "on");
+}
+
 // ---- Hooks ----
 
 XrResult XRAPI_CALL Hook_xrSuggestInteractionProfileBindings(XrInstance instance,
-                                                              const XrInteractionProfileSuggestedBinding* suggested) {
-    XrResult r = g.suggestBindings(instance, suggested);
+                                                             const XrInteractionProfileSuggestedBinding* suggested) {
+    // Append the gesture bindings to the game's for this profile; if the runtime rejects them, pass the game's alone.
+    std::vector<XrActionSuggestedBinding> extended;
+    if (suggested && suggested->suggestedBindings) {
+        std::lock_guard<std::mutex> lock(g.mtx);
+        CreateGestureActions(instance);
+        if (g.gestureOk && HasThumbstick(instance, suggested)) {
+            static const char* const kPaths[4] = {"/user/hand/left/input/thumbstick/click",
+                                                  "/user/hand/right/input/thumbstick/click",
+                                                  "/user/hand/left/output/haptic", "/user/hand/right/output/haptic"};
+            extended.assign(suggested->suggestedBindings,
+                            suggested->suggestedBindings + suggested->countSuggestedBindings);
+            for (int i = 0; i < 4; ++i) {
+                XrPath p;
+                if (XR_SUCCEEDED(g.stringToPath(instance, kPaths[i], &p)))
+                    extended.push_back({i < 2 ? g.gestClick : g.gestHaptic, p});
+            }
+        }
+    }
+    XrResult r = XR_ERROR_VALIDATION_FAILURE;
+    if (!extended.empty()) {
+        XrInteractionProfileSuggestedBinding copy = *suggested;
+        copy.countSuggestedBindings = static_cast<uint32_t>(extended.size());
+        copy.suggestedBindings = extended.data();
+        r = g.suggestBindings(instance, &copy);
+        if (XR_FAILED(r)) Log("Gesture bindings rejected for this profile (%d), passing the game's alone.", r);
+    }
+    if (extended.empty() || XR_FAILED(r)) r = g.suggestBindings(instance, suggested);
     if (XR_SUCCEEDED(r) && suggested && suggested->suggestedBindings) {
         std::lock_guard<std::mutex> lock(g.mtx);
         char prof[XR_MAX_PATH_LENGTH], buf[XR_MAX_PATH_LENGTH];
         PathName(suggested->interactionProfile, prof, sizeof(prof));
         // New suggestions for a profile replace the old ones
-        for (auto& a : g.actions) a.second.erase(suggested->interactionProfile);
+        for (auto& a : g.actions)
+            a.second.erase(suggested->interactionProfile);
         for (uint32_t i = 0; i < suggested->countSuggestedBindings; ++i) {
             const XrActionSuggestedBinding& sb = suggested->suggestedBindings[i];
             uint32_t len = 0;
@@ -573,7 +714,7 @@ XrResult XRAPI_CALL Hook_xrDestroyActionSet(XrActionSet actionSet) {
 }
 
 XrResult XRAPI_CALL Hook_xrGetActionStateVector2f(XrSession session, const XrActionStateGetInfo* getInfo,
-                                                   XrActionStateVector2f* state) {
+                                                  XrActionStateVector2f* state) {
     XrResult r = g.getVec2(session, getInfo, state);
     if (XR_FAILED(r) || !getInfo || !state) return r;
     std::lock_guard<std::mutex> lock(g.mtx);
@@ -592,7 +733,7 @@ XrResult XRAPI_CALL Hook_xrGetActionStateVector2f(XrSession session, const XrAct
 }
 
 XrResult XRAPI_CALL Hook_xrGetActionStateFloat(XrSession session, const XrActionStateGetInfo* getInfo,
-                                                XrActionStateFloat* state) {
+                                               XrActionStateFloat* state) {
     XrResult r = g.getFloat(session, getInfo, state);
     if (XR_FAILED(r) || !getInfo || !state) return r;
     std::lock_guard<std::mutex> lock(g.mtx);
@@ -611,7 +752,7 @@ XrResult XRAPI_CALL Hook_xrGetActionStateFloat(XrSession session, const XrAction
 
 // While walking, "the thumb rests on the stick" (thumbstick/touch), like real stick use.
 XrResult XRAPI_CALL Hook_xrGetActionStateBoolean(XrSession session, const XrActionStateGetInfo* getInfo,
-                                                  XrActionStateBoolean* state) {
+                                                 XrActionStateBoolean* state) {
     XrResult r = g.getBool(session, getInfo, state);
     if (XR_FAILED(r) || !getInfo || !state) return r;
     std::lock_guard<std::mutex> lock(g.mtx);
@@ -633,6 +774,49 @@ XrResult XRAPI_CALL Hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* i
             g.ringPos = (g.ringPos + 1) % (int)(sizeof(g.ring) / sizeof(g.ring[0]));
         }
     }
+    return r;
+}
+
+XrResult XRAPI_CALL Hook_xrAttachSessionActionSets(XrSession session, const XrSessionActionSetsAttachInfo* info) {
+    XrActionSet set = XR_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> lock(g.mtx);
+        if (g.gestureOk && session == g.session) set = g.gestSet;
+    }
+    if (info && info->actionSets && set != XR_NULL_HANDLE) {
+        std::vector<XrActionSet> sets(info->actionSets, info->actionSets + info->countActionSets);
+        sets.push_back(set);
+        XrSessionActionSetsAttachInfo copy = *info;
+        copy.countActionSets = static_cast<uint32_t>(sets.size());
+        copy.actionSets = sets.data();
+        XrResult r = g.attachActionSets(session, &copy);
+        if (XR_SUCCEEDED(r)) {
+            std::lock_guard<std::mutex> lock(g.mtx);
+            g.gestAttached = true;
+            Log("Gesture ready: hold both thumbstick clicks for 1 s to turn walking off/on.");
+            return r;
+        }
+        Log("Gesture unavailable: the runtime rejected the layer's action set (%d).", r);
+    }
+    return g.attachActionSets(session, info);
+}
+
+XrResult XRAPI_CALL Hook_xrSyncActions(XrSession session, const XrActionsSyncInfo* info) {
+    XrActionSet set = XR_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> lock(g.mtx);
+        if (g.gestAttached && session == g.session) set = g.gestSet;
+    }
+    if (!info || set == XR_NULL_HANDLE) return g.syncActions(session, info);
+    std::vector<XrActiveActionSet> sets(info->activeActionSets, info->activeActionSets + info->countActiveActionSets);
+    sets.push_back({set, XR_NULL_PATH});
+    XrActionsSyncInfo copy = *info;
+    copy.countActiveActionSets = static_cast<uint32_t>(sets.size());
+    copy.activeActionSets = sets.data();
+    XrResult r = g.syncActions(session, &copy);
+    if (r != XR_SUCCESS) return r;  // also XR_SESSION_NOT_FOCUSED: no input then
+    std::lock_guard<std::mutex> lock(g.mtx);
+    GestureUpdate(session);
     return r;
 }
 
@@ -685,7 +869,8 @@ XrResult LocateSpacesImpl(PFN_xrLocateSpaces next, XrSession session, const XrSp
     return r;
 }
 
-XrResult XRAPI_CALL Hook_xrLocateSpaces(XrSession session, const XrSpacesLocateInfo* info, XrSpaceLocations* locations) {
+XrResult XRAPI_CALL Hook_xrLocateSpaces(XrSession session, const XrSpacesLocateInfo* info,
+                                        XrSpaceLocations* locations) {
     return LocateSpacesImpl(g.locateSpaces, session, info, locations);
 }
 
@@ -737,7 +922,8 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
                 projs.push_back(*reinterpret_cast<const XrCompositionLayerProjection*>(l));
                 XrCompositionLayerProjection& p = projs.back();
                 views.emplace_back(p.views, p.views + p.viewCount);
-                for (auto& v : views.back()) shift(v.pose, o);
+                for (auto& v : views.back())
+                    shift(v.pose, o);
                 p.views = views.back().data();
                 layers[i] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&p);
             } else if (l->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
@@ -773,7 +959,10 @@ XrResult XRAPI_CALL Hook_xrCreateSession(XrInstance instance, const XrSessionCre
         g.calibrated = g.haveLast = false;
         g.T[0] = g.T[1] = 0;
         g.lastMoveTime = 0;
-        for (auto& e : g.ring) e = {};
+        for (auto& e : g.ring)
+            e = {};
+        g.gestAttached = g.gestHolding = g.gestFired = false;
+        g.pulsesLeft = 0;
         Log("Session created.");
     }
     return r;
@@ -805,6 +994,9 @@ XrResult XRAPI_CALL Hook_xrDestroyInstance(XrInstance instance) {
         g.viewSpace = g.baseSpace = XR_NULL_HANDLE;  // belong to the session, which ends with the instance
         g.instance = XR_NULL_HANDLE;
         g.active = false;
+        g.gestSet = XR_NULL_HANDLE;  // destroyed with the instance
+        g.gestClick = g.gestHaptic = XR_NULL_HANDLE;
+        g.gestureOk = g.gestAttached = g.walkOff = false;
     }
     return next ? next(instance) : XR_ERROR_HANDLE_INVALID;
 }
@@ -821,7 +1013,8 @@ const HookEntry kHooks[] = {
     {"xrDestroyInstance", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrDestroyInstance)},
     {"xrCreateSession", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrCreateSession)},
     {"xrDestroySession", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrDestroySession)},
-    {"xrSuggestInteractionProfileBindings", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrSuggestInteractionProfileBindings)},
+    {"xrSuggestInteractionProfileBindings",
+     reinterpret_cast<PFN_xrVoidFunction>(Hook_xrSuggestInteractionProfileBindings)},
     {"xrCreateAction", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrCreateAction)},
     {"xrDestroyAction", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrDestroyAction)},
     {"xrDestroyActionSet", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrDestroyActionSet)},
@@ -829,6 +1022,8 @@ const HookEntry kHooks[] = {
     {"xrGetActionStateFloat", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrGetActionStateFloat)},
     {"xrGetActionStateBoolean", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrGetActionStateBoolean)},
     {"xrWaitFrame", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrWaitFrame)},
+    {"xrAttachSessionActionSets", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrAttachSessionActionSets)},
+    {"xrSyncActions", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrSyncActions)},
     {"xrCreateReferenceSpace", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrCreateReferenceSpace)},
     {"xrCreateActionSpace", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrCreateActionSpace)},
     {"xrDestroySpace", reinterpret_cast<PFN_xrVoidFunction>(Hook_xrDestroySpace)},
@@ -871,37 +1066,37 @@ XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* i
     std::lock_guard<std::mutex> lock(g.mtx);
     g.instance = *instance;
     g.gipa = nextGipa;
-    bool ok = Load(*instance, "xrDestroyInstance", &g.destroyInstance) &&
-              Load(*instance, "xrCreateSession", &g.createSession) &&
-              Load(*instance, "xrDestroySession", &g.destroySession) &&
-              Load(*instance, "xrSuggestInteractionProfileBindings", &g.suggestBindings) &&
-              Load(*instance, "xrCreateAction", &g.createAction) &&
-              Load(*instance, "xrDestroyAction", &g.destroyAction) &&
-              Load(*instance, "xrDestroyActionSet", &g.destroyActionSet) &&
-              Load(*instance, "xrGetCurrentInteractionProfile", &g.getCurrentProfile) &&
-              Load(*instance, "xrGetActionStateVector2f", &g.getVec2) &&
-              Load(*instance, "xrGetActionStateFloat", &g.getFloat) &&
-              Load(*instance, "xrGetActionStateBoolean", &g.getBool) &&
-              Load(*instance, "xrWaitFrame", &g.waitFrame) &&
-              Load(*instance, "xrPathToString", &g.pathToString) &&
-              Load(*instance, "xrStringToPath", &g.stringToPath) &&
-              Load(*instance, "xrCreateReferenceSpace", &g.createRefSpace) &&
-              Load(*instance, "xrCreateActionSpace", &g.createActionSpace) &&
-              Load(*instance, "xrLocateSpace", &g.locateSpace) &&
-              Load(*instance, "xrDestroySpace", &g.destroySpace) &&
-              Load(*instance, "xrLocateViews", &g.locateViews) &&
-              Load(*instance, "xrEndFrame", &g.endFrame);
+    bool ok =
+        Load(*instance, "xrDestroyInstance", &g.destroyInstance) &&
+        Load(*instance, "xrCreateSession", &g.createSession) &&
+        Load(*instance, "xrDestroySession", &g.destroySession) &&
+        Load(*instance, "xrSuggestInteractionProfileBindings", &g.suggestBindings) &&
+        Load(*instance, "xrCreateAction", &g.createAction) && Load(*instance, "xrDestroyAction", &g.destroyAction) &&
+        Load(*instance, "xrDestroyActionSet", &g.destroyActionSet) &&
+        Load(*instance, "xrGetCurrentInteractionProfile", &g.getCurrentProfile) &&
+        Load(*instance, "xrGetActionStateVector2f", &g.getVec2) &&
+        Load(*instance, "xrGetActionStateFloat", &g.getFloat) &&
+        Load(*instance, "xrGetActionStateBoolean", &g.getBool) && Load(*instance, "xrWaitFrame", &g.waitFrame) &&
+        Load(*instance, "xrPathToString", &g.pathToString) && Load(*instance, "xrStringToPath", &g.stringToPath) &&
+        Load(*instance, "xrCreateReferenceSpace", &g.createRefSpace) &&
+        Load(*instance, "xrCreateActionSpace", &g.createActionSpace) &&
+        Load(*instance, "xrLocateSpace", &g.locateSpace) && Load(*instance, "xrDestroySpace", &g.destroySpace) &&
+        Load(*instance, "xrLocateViews", &g.locateViews) && Load(*instance, "xrEndFrame", &g.endFrame);
     if (ok) {
         Load(*instance, "xrLocateSpaces", &g.locateSpaces);  // optional
         Load(*instance, "xrLocateSpacesKHR", &g.locateSpacesKHR);
+        g.gestureOk = Load(*instance, "xrCreateActionSet", &g.createActionSet) &&
+                      Load(*instance, "xrAttachSessionActionSets", &g.attachActionSets) &&
+                      Load(*instance, "xrSyncActions", &g.syncActions) &&
+                      Load(*instance, "xrApplyHapticFeedback", &g.applyHaptic);
         g.stringToPath(*instance, "/user/hand/left", &g.handPath[0]);
         g.stringToPath(*instance, "/user/hand/right", &g.handPath[1]);
     }
 
     char exe[MAX_PATH] = "?";
     GetModuleFileNameA(nullptr, exe, sizeof(exe));
-    Log("%s loaded in %s (app: %s)%s", kLayerName, exe, info && info->applicationInfo.applicationName[0]
-                                                             ? info->applicationInfo.applicationName : "?",
+    Log("%s loaded in %s (app: %s)%s", kLayerName, exe,
+        info && info->applicationInfo.applicationName[0] ? info->applicationInfo.applicationName : "?",
         ok ? "" : " -- ERROR: functions missing, layer only passes through");
     g.active = ok;
     return r;

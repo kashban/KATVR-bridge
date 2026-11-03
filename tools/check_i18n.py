@@ -1,7 +1,8 @@
 """Checks that every _("...") string in the Python sources has a translation in each language table.
 
-    python tools/check_i18n.py      # exit code 1 if entries are missing
+python tools/check_i18n.py      # exit code 1 if entries are missing
 """
+
 import ast
 import os
 import sys
@@ -21,8 +22,13 @@ def used_strings():
             path = os.path.join(base, name)
             tree = ast.parse(open(path, encoding="utf-8").read(), path)
             for node in ast.walk(tree):
-                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_"
-                        and node.args and isinstance(node.args[0], ast.Constant)):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "_"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                ):
                     found.setdefault(node.args[0].value, os.path.relpath(path, ROOT))
     return found
 

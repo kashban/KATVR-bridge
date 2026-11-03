@@ -36,6 +36,17 @@ python bridge.py             # 3. virtual Xbox pad
 `probe.py` should show `DeviceCount >= 1`, lines with `OK`, positive `speed z` when walking forward, and a changing
 `yaw` when turning. `DeviceCount = 0` means Gateway is not running, sensors are not paired, or the device is busy.
 
+## Desktop app
+```
+pythonw gui.py
+```
+A window instead of command line options: choose the output, press **Start**, and watch the live stick, speed and body
+angle. All options below are on the tabs (Walking, VR, Turning, vJoy, Advanced). Changes take effect immediately while
+the bridge runs; changing the output, the sprint button or a device restarts the bridge by itself. Settings are saved in
+named profiles (for example one per game) in `%APPDATA%\KatBridge\config.json`; "Start the bridge when the app opens"
+makes it a one-click start. With Virtual Desktop you can use the app from inside VR through VD's desktop view.
+`bridge.py` keeps working as before.
+
 ## Stick mapping (all backends)
 Body-relative speed (m/s) becomes the stick: forward = up, backward = down, sideways = left/right.
 - `--deadzone` (m/s), `--vmax` (m/s for full deflection), `--expo` (curve, <1 = more deflection when walking slowly),
@@ -92,6 +103,12 @@ Options:
 - Only actions bound **exclusively** to the thumbstick in the active controller profile are touched, so walking never
   fires a trigger or button.
 - Only one bridge with `--backend openxr` may run at a time; a second one refuses to start.
+- `--xr-gesture on|off` (default `on`): see below.
+
+**Walking on/off in VR:** hold **both thumbstick clicks for 1 second**. The controllers vibrate twice: walking is off
+(the treadmill no longer moves you, e.g. to stand still while putting). Hold again: one long vibration, walking is on and
+the direction is realigned, so look straight ahead over your body while doing it. For this the layer adds its own small
+action set to the game's; if a runtime refuses it, the layer log says so and everything else works as before.
 
 Notes:
 - The layer is loaded into **every** OpenXR game but does nothing while the bridge is not running. To disable it for
@@ -115,8 +132,21 @@ helper in `openxr-layer/install.ps1`. `python tools/check_i18n.py` lists missing
 
 ## Tests
 ```
-python -m unittest discover -s tests -t .     # Python: struct layout, parser, mapping, translations
+python -m unittest discover -s tests -t .     # Python: mapping, bridge loop, profiles, desktop app, translations
 openxr-layer\build.bat test                   # C++ layer against a fake OpenXR runtime
+```
+The tests are checked with mutation testing: `tools/mutate.py` changes one operator or constant at a time in a copy of
+the repository and reports every change the tests do not notice.
+```
+python tools/mutate.py python                 # a few minutes
+python tools/mutate.py cpp                    # rebuilds the layer per mutant, about an hour
+```
+Style is enforced with ruff (Python, settings in `pyproject.toml`) and clang-format (C++, `openxr-layer/.clang-format`).
+GitHub Actions runs both plus all tests on every push and pull request.
+```
+pip install -r requirements-dev.txt
+ruff check . && ruff format .
+clang-format -i openxr-layer/src/*.cpp openxr-layer/src/*.h openxr-layer/tests/*.cpp
 ```
 
 ## License

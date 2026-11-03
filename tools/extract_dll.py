@@ -1,7 +1,8 @@
 """Extracts KATSDKWarpper.dll from the downloaded KAT SDK (.unitypackage = tar.gz).
 
-    python tools/extract_dll.py <path-to.unitypackage> [target folder=lib]
+python tools/extract_dll.py <path-to.unitypackage> [target folder=lib]
 """
+
 import os
 import sys
 import tarfile

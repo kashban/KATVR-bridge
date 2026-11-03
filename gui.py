@@ -1,0 +1,471 @@
+"""Desktop app for KAT Bridge: start/stop, live view and all settings, stored in profiles.
+
+    pythonw gui.py
+
+Settings take effect immediately while the bridge runs (a few, like the backend, restart it) and are saved
+to the selected profile. The command line (bridge.py) keeps working as before.
+"""
+
+import queue
+import tkinter as tk
+from tkinter import messagebox, simpledialog, ttk
+
+import bridge
+from katbridge import config
+from katbridge.i18n import _
+from katbridge.runner import SPRINT_BUTTONS, Worker, apply_backend_defaults, stick_defaults
+
+STICK_KEYS = ("vmax", "deadzone", "expo", "smooth")  # default depends on the backend
+
+# (tab, dest, kind, label, options). kind: float (lo, hi, step), int (lo, hi), choice ([(value, label)]),
+# onoff / flag (checkbox for "on"/"off" or True/False), text, path
+TABS = [
+    ("walk", _("Walking")),
+    ("vr", _("VR (OpenXR)")),
+    ("turn", _("Turning")),
+    ("vjoy", _("vJoy")),
+    ("more", _("Advanced")),
+]
+
+
+def fields():
+    on_off = [("on", _("on")), ("off", _("off"))]
+    return [
+        ("walk", "vmax", "float", _("Speed for full deflection (m/s)"), (1.0, 6.0, 0.1)),
+        ("walk", "deadzone", "float", _("Dead zone (m/s)"), (0.0, 1.0, 0.05)),
+        ("walk", "expo", "float", _("Curve (1 = linear, lower = livelier when walking slowly)"), (0.3, 2.0, 0.05)),
+        ("walk", "smooth", "float", _("Smoothing (s)"), (0.0, 0.6, 0.01)),
+        ("walk", "release", "float", _("Release time when stopping (s)"), (0.0, 0.3, 0.01)),
+        (
+            "walk",
+            "stop_mode",
+            "choice",
+            _("Standing detection"),
+            [
+                ("auto", _("motion type or feet")),
+                ("motion", _("motion type")),
+                ("feet", _("both feet still")),
+                ("off", _("off")),
+            ],
+        ),
+        ("walk", "stop_hold", "float", _("Standing time before stopping (s)"), (0.0, 0.5, 0.01)),
+        ("walk", "strafe_gain", "float", _("Sideways gain"), (0.0, 4.0, 0.1)),
+        ("walk", "strafe_ratio", "float", _("Sideways filter (ratio to forward)"), (0.0, 2.0, 0.05)),
+        ("walk", "strafe_deadzone", "float", _("Sideways dead zone (m/s)"), (0.0, 1.5, 0.05)),
+        ("walk", "sprint", "choice", _("Sprint button (gamepad)"), [(k, k) for k in sorted(SPRINT_BUTTONS)]),
+        ("walk", "sprint_on", "float", _("Sprint above deflection"), (0.5, 1.0, 0.01)),
+        ("walk", "sprint_off", "float", _("Sprint ends below deflection"), (0.3, 1.0, 0.01)),
+        (
+            "vr",
+            "xr_hand",
+            "choice",
+            _("Walking stick (Walkabout: putter hand)"),
+            [("left", _("left")), ("right", _("right"))],
+        ),
+        (
+            "vr",
+            "xr_heading",
+            "choice",
+            _("Walking direction"),
+            [("body", _("where the body points")), ("head", _("where you look"))],
+        ),
+        (
+            "vr",
+            "xr_output",
+            "choice",
+            _("Output"),
+            [("stick", _("thumbstick (recommended)")), ("space", _("shift play space (no collisions)"))],
+        ),
+        ("vr", "xr_speed", "float", _("Play space speed (m/s)"), (0.5, 4.0, 0.1)),
+        ("vr", "xr_deadband", "float", _("Hip sway dead band (degrees)"), (0.0, 20.0, 0.5)),
+        ("vr", "xr_smooth", "float", _("Direction smoothing (s)"), (0.0, 1.0, 0.05)),
+        ("vr", "xr_trim", "float", _("Alignment trimming while walking (s, 0 = off)"), (0.0, 60.0, 1.0)),
+        (
+            "vr",
+            "xr_yaw_sign",
+            "choice",
+            _("KAT turn direction"),
+            [("normal", _("normal")), ("inverted", _("inverted")), ("auto", _("detect automatically"))],
+        ),
+        ("vr", "xr_touch", "onoff", _("Report thumb on stick while walking"), on_off),
+        ("vr", "xr_gesture", "onoff", _("In VR: hold both stick clicks for 1 s = walking off/on"), on_off),
+        (
+            "turn",
+            "yaw",
+            "choice",
+            _("Body turn to rotation axis"),
+            [("rate", _("turn speed")), ("offset", _("deviation from start")), ("off", _("off"))],
+        ),
+        ("turn", "yaw_gain", "float", _("Rotation gain"), (0.0, 3.0, 0.05)),
+        ("turn", "yaw_rate_max", "float", _("Turn speed for full deflection (deg/s)"), (30.0, 360.0, 5.0)),
+        ("turn", "yaw_deadzone", "float", _("Turn dead zone (deg/s)"), (0.0, 20.0, 0.5)),
+        ("turn", "yaw_invert", "flag", _("Invert rotation"), None),
+        ("turn", "heading", "onoff", _("Rotate walking by body angle (headset is only a camera)"), on_off),
+        ("turn", "heading_invert", "flag", _("Invert that rotation"), None),
+        ("vjoy", "vjoy_id", "int", _("vJoy device"), (1, 16)),
+        ("vjoy", "vjoy_sprint_button", "int", _("Sprint button (0 = none)"), (0, 32)),
+        ("vjoy", "vjoy_invert_y", "flag", _("Invert Y"), None),
+        ("vjoy", "vjoy_invert_x", "flag", _("Invert X (sideways)"), None),
+        ("vjoy", "vjoy_dll", "path", _("vJoyInterface.dll (empty = standard locations)"), None),
+        ("more", "dll", "path", _("KAT SDK DLL"), None),
+        ("more", "serial", "text", _("Treadmill serial number (empty = first device)"), None),
+        ("more", "rate", "float", _("Poll rate (Hz)"), (30.0, 250.0, 10.0)),
+        ("more", "log", "path", _("CSV log for troubleshooting (empty = off)"), None),
+        ("more", "dry_run", "flag", _("Dry run: no virtual device, only the live view"), None),
+    ]
+
+
+BACKENDS = [
+    ("vigem", _("Xbox 360 gamepad (ViGEm)")),
+    ("vjoy", _("vJoy joystick")),
+    ("openxr", _("VR controllers (OpenXR layer)")),
+]
+STATES = {"starting": _("starting ..."), "running": _("running"), "stopped": _("stopped"), "error": _("error")}
+
+
+class App:
+    def __init__(self, root, cfg_path=None):
+        self.root = root
+        self.cfg_path = cfg_path
+        self.parser = bridge.build_parser()
+        self.defaults_ns = self.parser.parse_args([])
+        self.data = config.load(cfg_path)
+        self.worker = None
+        self.messages = queue.Queue()
+        self.vars = {}
+        self._loading = False
+        self._apply_job = None
+        root.title("KAT Bridge")
+        root.protocol("WM_DELETE_WINDOW", self.quit)
+        self._build()
+        self.load_profile(self.data["profile"])
+        self._poll()
+        if self.data["autostart"]:
+            self.start()
+
+    # ---- layout ----
+
+    def _build(self):
+        r = self.root
+        top = ttk.Frame(r, padding=8)
+        top.pack(fill="x")
+        self.start_btn = ttk.Button(top, text=_("Start"), width=12, command=self.toggle)
+        self.start_btn.pack(side="left")
+        self.state_lbl = ttk.Label(top, text=STATES["stopped"], width=14)
+        self.state_lbl.pack(side="left", padx=8)
+        ttk.Label(top, text=_("Output:")).pack(side="left")
+        self.vars["backend"] = tk.StringVar()
+        self.vars["backend"].trace_add("write", lambda *_a: self.changed())
+        self.backend_box = self._choice(top, "backend", BACKENDS, width=30)
+        self.backend_box.pack(side="left", padx=4)
+        self._backend_shown = None
+
+        prof = ttk.Frame(r, padding=(8, 0))
+        prof.pack(fill="x")
+        ttk.Label(prof, text=_("Profile:")).pack(side="left")
+        self.profile_var = tk.StringVar()
+        self.profile_box = ttk.Combobox(prof, textvariable=self.profile_var, state="readonly", width=24)
+        self.profile_box.bind("<<ComboboxSelected>>", lambda e: self.load_profile(self.profile_var.get()))
+        self.profile_box.pack(side="left", padx=4)
+        ttk.Button(prof, text=_("New ..."), command=self.new_profile).pack(side="left")
+        ttk.Button(prof, text=_("Delete"), command=self.delete_profile).pack(side="left", padx=4)
+        ttk.Button(prof, text=_("Reset to defaults"), command=self.reset_profile).pack(side="left")
+        self.autostart_var = tk.BooleanVar(value=self.data["autostart"])
+        ttk.Checkbutton(
+            prof,
+            text=_("Start the bridge when the app opens"),
+            variable=self.autostart_var,
+            command=self._save_autostart,
+        ).pack(side="left", padx=12)
+
+        body = ttk.Frame(r, padding=8)
+        body.pack(fill="both", expand=True)
+        live = ttk.LabelFrame(body, text=_("Live"), padding=8)
+        live.pack(side="left", fill="y")
+        self.canvas = tk.Canvas(live, width=180, height=180, highlightthickness=0)
+        self.canvas.pack()
+        self.canvas.create_oval(10, 10, 170, 170, outline="#888")
+        self.canvas.create_line(90, 10, 90, 170, fill="#ccc")
+        self.canvas.create_line(10, 90, 170, 90, fill="#ccc")
+        self.dot = self.canvas.create_oval(84, 84, 96, 96, fill="#2a7", outline="")
+        self.live_lbl = ttk.Label(live, text="", justify="left", width=30)
+        self.live_lbl.pack(pady=6)
+        ttk.Button(live, text=_("Recenter direction"), command=self.recenter).pack(fill="x")
+
+        nb = ttk.Notebook(body)
+        nb.pack(side="left", fill="both", expand=True, padx=(8, 0))
+        pages = {}
+        for key, title in TABS:
+            pages[key] = ttk.Frame(nb, padding=8)
+            pages[key].columnconfigure(1, weight=1)
+            nb.add(pages[key], text=title)
+        rows = {key: 0 for key, _title in TABS}
+        for tab, dest, kind, label, opt in fields():
+            self._field(pages[tab], rows[tab], dest, kind, label, opt)
+            rows[tab] += 1
+
+        logf = ttk.LabelFrame(r, text=_("Messages"), padding=4)
+        logf.pack(fill="both", padx=8, pady=(0, 8))
+        self.log = tk.Text(logf, height=6, state="disabled", wrap="word")
+        self.log.pack(fill="both", expand=True)
+
+    def _choice(self, parent, dest, options, width=28):
+        labels = [lbl for _v, lbl in options]
+        box = ttk.Combobox(parent, values=labels, state="readonly", width=width)
+        var = self.vars[dest]
+
+        def from_var(*_a):
+            box.set(dict(options).get(var.get(), var.get()))
+
+        def to_var(_e):
+            var.set(options[labels.index(box.get())][0])
+
+        var.trace_add("write", from_var)
+        box.bind("<<ComboboxSelected>>", to_var)
+        return box
+
+    def _field(self, page, row, dest, kind, label, opt):
+        if kind in ("flag", "onoff"):
+            var = tk.BooleanVar()
+            ttk.Checkbutton(page, text=label, variable=var).grid(row=row, column=0, columnspan=3, sticky="w", pady=2)
+        else:
+            ttk.Label(page, text=label).grid(row=row, column=0, sticky="w", pady=2, padx=(0, 8))
+            if kind == "float":
+                lo, hi, step = opt
+                var = tk.DoubleVar()
+                ttk.Scale(
+                    page,
+                    from_=lo,
+                    to=hi,
+                    variable=var,
+                    command=lambda v, var=var, step=step: var.set(round(round(float(v) / step) * step, 4)),
+                ).grid(row=row, column=1, sticky="ew")
+                ttk.Spinbox(page, from_=lo, to=hi, increment=step, textvariable=var, width=7).grid(row=row, column=2)
+            elif kind == "int":
+                var = tk.IntVar()
+                ttk.Spinbox(page, from_=opt[0], to=opt[1], textvariable=var, width=7).grid(
+                    row=row, column=2, sticky="e"
+                )
+            elif kind == "choice":
+                var = tk.StringVar()
+                self.vars[dest] = var
+                self._choice(page, dest, opt).grid(row=row, column=1, columnspan=2, sticky="ew")
+            else:
+                var = tk.StringVar()
+                ttk.Entry(page, textvariable=var).grid(row=row, column=1, columnspan=2, sticky="ew")
+        self.vars[dest] = var
+        var._kind = kind
+        var.trace_add("write", lambda *_a: self.changed())
+
+    # ---- values <-> args ----
+
+    def _set_var(self, dest, value):
+        var = self.vars[dest]
+        kind = getattr(var, "_kind", "choice")
+        if kind == "onoff":
+            var.set(value == "on")
+        elif kind in ("text", "path"):
+            var.set(value or "")
+        else:
+            var.set(value)
+
+    def _get_var(self, dest):
+        var = self.vars[dest]
+        kind = getattr(var, "_kind", "choice")
+        try:
+            v = var.get()
+        except (tk.TclError, ValueError):  # half-typed number
+            return None
+        if kind == "onoff":
+            return "on" if v else "off"
+        if kind == "path":
+            return v.strip() or self.defaults_ns.__dict__[dest]  # empty = default location
+        return v
+
+    def collect(self):
+        """Current widgets -> argparse Namespace (None for a half-typed number)."""
+        args = self.parser.parse_args([])
+        for dest in self.vars:
+            v = self._get_var(dest)
+            if v is None and getattr(self.vars[dest], "_kind", "") in ("float", "int"):
+                return None
+            setattr(args, dest, v)
+        return args
+
+    def profile_values(self, args):
+        """What the profile stores: only changed options; stick options matching the backend default as None."""
+        keys = list(self.vars)
+        for k, v in stick_defaults(args.backend).items():
+            if abs(getattr(args, k) - v) < 1e-9:
+                setattr(args, k, None)
+        return config.changed_values(self.parser, args, keys)
+
+    def load_profile(self, name):
+        self.data["profile"] = name
+        self.profile_box["values"] = sorted(self.data["profiles"])
+        self.profile_var.set(name)
+        args = apply_backend_defaults(config.args_from(self.parser, self.data["profiles"][name]))
+        self._loading = True
+        try:
+            for dest in self.vars:
+                self._set_var(dest, getattr(args, dest))
+            self._backend_shown = args.backend
+        finally:
+            self._loading = False
+        self.changed()
+
+    def changed(self):
+        if self._loading:
+            return
+        # backend switched: stick options still at the old backend's default follow the new one
+        backend = self.vars["backend"].get()
+        if self._backend_shown and backend != self._backend_shown:
+            old, new = stick_defaults(self._backend_shown), stick_defaults(backend)
+            self._backend_shown = backend
+            self._loading = True
+            try:
+                for k in STICK_KEYS:
+                    if abs((self._get_var(k) or 0.0) - old[k]) < 1e-9:
+                        self.vars[k].set(new[k])
+            finally:
+                self._loading = False
+        if self._apply_job:
+            self.root.after_cancel(self._apply_job)
+        self._apply_job = self.root.after(300, self.apply)
+
+    def apply(self):
+        self._apply_job = None
+        args = self.collect()
+        if args is None:
+            return
+        self.data["profiles"][self.data["profile"]] = self.profile_values(self.collect())
+        self.save()
+        if self.worker and self.worker.is_alive():
+            self.worker.update(args)
+
+    def save(self):
+        try:
+            config.save(self.data, self.cfg_path)
+        except OSError as e:
+            self.say(_("Cannot save settings: {e}").format(e=e))
+
+    # ---- profiles ----
+
+    def new_profile(self):
+        name = simpledialog.askstring(
+            _("New profile"), _("Name of the new profile (copy of the current one):"), parent=self.root
+        )
+        if not name or not name.strip():
+            return
+        name = name.strip()
+        self.data["profiles"][name] = dict(self.data["profiles"][self.data["profile"]])
+        self.load_profile(name)
+
+    def delete_profile(self):
+        if len(self.data["profiles"]) <= 1:
+            return
+        name = self.data["profile"]
+        if not messagebox.askyesno(
+            _("Delete profile"), _('Delete profile "{name}"?').format(name=name), parent=self.root
+        ):
+            return
+        del self.data["profiles"][name]
+        self.load_profile(sorted(self.data["profiles"])[0])
+
+    def reset_profile(self):
+        self.data["profiles"][self.data["profile"]] = {}
+        self.load_profile(self.data["profile"])
+
+    def _save_autostart(self):
+        self.data["autostart"] = self.autostart_var.get()
+        self.save()
+
+    # ---- bridge ----
+
+    def toggle(self):
+        if self.worker and self.worker.is_alive():
+            self.worker.stop()
+        else:
+            self.start()
+
+    def start(self):
+        args = self.collect()
+        if args is None:
+            return
+        self.worker = Worker(args, say=self.say)
+        self.worker.start()
+
+    def recenter(self):
+        if self.worker and self.worker.is_alive():
+            self.worker.recenter()
+
+    def say(self, text):
+        self.messages.put(text)  # called from the worker thread
+
+    def _poll(self):
+        while True:
+            try:
+                text = self.messages.get_nowait()
+            except queue.Empty:
+                break
+            self.log.configure(state="normal")
+            self.log.insert("end", text + "\n")
+            self.log.delete("1.0", "end-200l")
+            self.log.see("end")
+            self.log.configure(state="disabled")
+        alive = self.worker is not None and self.worker.is_alive()
+        state = self.worker.state if self.worker else "stopped"
+        self.state_lbl.configure(text=STATES.get(state, state))
+        self.start_btn.configure(text=_("Stop") if alive else _("Start"))
+        st = self.worker.status if alive else None
+        if st is not None:
+            r = 80
+            cx, cy = 90 + st.x * r, 90 - st.y * r
+            self.canvas.coords(self.dot, cx - 6, cy - 6, cx + 6, cy + 6)
+            yes, no = _("yes"), _("no")
+            self.live_lbl.configure(
+                text="\n".join(
+                    [
+                        (
+                            _("Treadmill connected: {name}").format(name=st.name)
+                            if st.connected
+                            else _("Treadmill not connected")
+                        ),
+                        _("Speed: sideways {x:+.2f}, forward {z:+.2f} m/s").format(x=st.vx, z=st.vz),
+                        _("Stick: x {x:+.2f}, y {y:+.2f}").format(x=st.x, y=st.y),
+                        _("Body angle: {yaw:+.0f} degrees").format(yaw=st.yaw),
+                        _("Standing: {stop}   Sprint: {sprint}").format(
+                            stop=yes if st.stop else no, sprint=yes if st.sprint else no
+                        ),
+                    ]
+                )
+            )
+        else:
+            self.canvas.coords(self.dot, 84, 84, 96, 96)
+            self.live_lbl.configure(text=_("Press Start to run the bridge."))
+        self.root.after(50, self._poll)
+
+    def quit(self):
+        if self.worker and self.worker.is_alive():
+            self.worker.stop()
+            self.worker.join(3.0)
+        if self._apply_job:
+            self.root.after_cancel(self._apply_job)
+            self.apply()
+        self.root.destroy()
+
+
+def main():
+    try:
+        import ctypes
+
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sharp text on high-DPI screens
+    except (AttributeError, OSError):
+        pass
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

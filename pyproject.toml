@@ -1,0 +1,15 @@
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+extend-exclude = ["lib", "openxr-layer/include"]
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, import order, bugbear, pyupgrade
+select = ["E", "W", "F", "I", "B", "UP"]
+ignore = [
+    "B008",  # function calls in defaults (argparse helpers)
+    "E501",  # line length is the formatter's job; long message strings stay unsplit
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["katbridge", "bridge", "gui", "tools", "tests"]

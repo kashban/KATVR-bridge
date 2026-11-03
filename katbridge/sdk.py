@@ -8,14 +8,14 @@ The DLL only works while KAT Gateway (or KAT Industry) is running: it reads
 the master process path from shared memory and loads KATNativeSDK.dll from
 there.
 """
+
 import ctypes
 import math
 import os
 import sys
-from ctypes import (Structure, c_char, c_char_p, c_double, c_float, c_int16,
-                    c_int32, c_uint32, c_uint8, c_void_p)
+from ctypes import Structure, c_char, c_char_p, c_double, c_float, c_int16, c_int32, c_uint8, c_uint32, c_void_p
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Optional
 
 from katbridge.i18n import _
 
@@ -36,15 +36,16 @@ class TreadMillData(Structure):
         ("deviceName", c_char * 64),
         ("connected", c_uint8),
         ("lastUpdateTimePoint", c_double),
-        ("bodyRotationRaw", c_float * 4),   # Quaternion x, y, z, w (Unity)
-        ("moveSpeed", c_float * 3),         # x, y, z in m/s, body-relative
-        ("deviceDatas", DeviceData * 3),    # 0 = head/direction, 1 = left, 2 = right
+        ("bodyRotationRaw", c_float * 4),  # Quaternion x, y, z, w (Unity)
+        ("moveSpeed", c_float * 3),  # x, y, z in m/s, body-relative
+        ("deviceDatas", DeviceData * 3),  # 0 = head/direction, 1 = left, 2 = right
         ("extraData", c_uint8 * 128),
     ]
 
 
 class DeviceDescription(Structure):
     """Diagnostics only. Spare bytes at the end in case the layout differs."""
+
     _pack_ = 1
     _fields_ = [
         ("device", c_char * 63),
@@ -61,6 +62,7 @@ class DeviceDescription(Structure):
 
 class C2ExtraInfo(Structure):
     """Interpretation of TreadMillData.extraData for KAT Walk C2."""
+
     _pack_ = 1
     _fields_ = [
         ("isLeftGround", c_uint8),
@@ -81,7 +83,7 @@ assert ctypes.sizeof(TreadMillData) == 250
 assert ctypes.sizeof(C2ExtraInfo) == 44
 
 
-def yaw_deg(q: Tuple[float, float, float, float]) -> float:
+def yaw_deg(q: tuple[float, float, float, float]) -> float:
     """Yaw (rotation about the Unity Y axis) in degrees from quaternion (x, y, z, w)."""
     x, y, z, w = q
     return math.degrees(math.atan2(2.0 * (w * y + x * z), 1.0 - 2.0 * (x * x + y * y)))
@@ -91,10 +93,10 @@ def yaw_deg(q: Tuple[float, float, float, float]) -> float:
 class WalkState:
     name: str
     connected: bool
-    speed: Tuple[float, float, float]
-    rotation: Tuple[float, float, float, float]
+    speed: tuple[float, float, float]
+    rotation: tuple[float, float, float, float]
     yaw: float
-    battery: Tuple[float, float, float]
+    battery: tuple[float, float, float]
     calibration_button: bool
     extra: Optional[C2ExtraInfo]
     raw: bytes
@@ -139,14 +141,18 @@ class KatSdk:
         if not os.path.isfile(dll_path):
             raise KatSdkError(
                 _("DLL not found: {path}\nExtract it from the .unitypackage with tools/extract_dll.py.").format(
-                    path=dll_path))
+                    path=dll_path
+                )
+            )
         os.add_dll_directory(os.path.dirname(dll_path))
         try:
             self._dll = ctypes.CDLL(dll_path)
         except OSError as e:
             raise KatSdkError(
-                _("Cannot load DLL: {e}\nThe Microsoft Visual C++ Redistributable 2015-2022 (x64) may be missing.")
-                .format(e=e)) from e
+                _(
+                    "Cannot load DLL: {e}\nThe Microsoft Visual C++ Redistributable 2015-2022 (x64) may be missing."
+                ).format(e=e)
+            ) from e
 
         d = self._dll
         d.DeviceCount.restype = ctypes.c_int

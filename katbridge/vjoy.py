@@ -3,10 +3,11 @@
 Function signatures are taken from vJoyInterface.h (vJoy 2.1.x). tools/vjoy_test.py checks the device
 without the treadmill.
 """
+
 import ctypes
 import os
 import sys
-from ctypes import c_int, c_long, c_ubyte, c_uint, POINTER
+from ctypes import POINTER, c_int, c_long, c_ubyte, c_uint
 
 from katbridge.i18n import _
 
@@ -78,10 +79,15 @@ class VJoyDevice:
             raise VJoyError(_("vJoy driver is not enabled (Configure vJoy / vJoy installation)."))
         status = d.GetVJDStatus(device_id)
         if status not in (VJD_STAT_FREE, VJD_STAT_OWN):
-            hint = {VJD_STAT_BUSY: _("in use by another program"),
-                    VJD_STAT_MISS: _("not configured (Configure vJoy)")}.get(status, _("unknown"))
-            raise VJoyError(_("vJoy device {id} is not available (status {status}): {hint}").format(
-                id=device_id, status=status, hint=hint))
+            hint = {
+                VJD_STAT_BUSY: _("in use by another program"),
+                VJD_STAT_MISS: _("not configured (Configure vJoy)"),
+            }.get(status, _("unknown"))
+            raise VJoyError(
+                _("vJoy device {id} is not available (status {status}): {hint}").format(
+                    id=device_id, status=status, hint=hint
+                )
+            )
         if not d.AcquireVJD(device_id):
             raise VJoyError(_("Cannot acquire vJoy device {id}.").format(id=device_id))
         self.turn_axis = turn_axis
@@ -89,10 +95,15 @@ class VJoyDevice:
         for name, usage in axes:
             if not d.GetVJDAxisExist(device_id, usage):
                 d.RelinquishVJD(device_id)
-                raise VJoyError(_("vJoy device {id} has no axis {axis}. Enable it in Configure vJoy.").format(
-                    id=device_id, axis=name))
+                raise VJoyError(
+                    _("vJoy device {id} has no axis {axis}. Enable it in Configure vJoy.").format(
+                        id=device_id, axis=name
+                    )
+                )
         mx = c_long(0)
-        self.axis_max = int(mx.value) if d.GetVJDAxisMax(device_id, HID_USAGE_X, ctypes.byref(mx)) and mx.value > 0 else 32767
+        self.axis_max = (
+            int(mx.value) if d.GetVJDAxisMax(device_id, HID_USAGE_X, ctypes.byref(mx)) and mx.value > 0 else 32767
+        )
         self.buttons = int(d.GetVJDButtonNumber(device_id))
         self.reset()
 
