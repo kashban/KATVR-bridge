@@ -22,7 +22,7 @@ DE = {
     "openxr = VR controller thumbstick via the OpenXR layer (openxr-layer/)": "vigem = virtuelles Xbox-360-Pad (XInput), vjoy = DirectInput-Joystick, "
     "openxr = Thumbstick der VR-Controller über den OpenXR-Layer (openxr-layer/)",
     "openxr: body = walk where the body points, head = walk where you look": "openxr: body = Laufrichtung folgt dem Körper, head = dem Blick",
-    "openxr: stick that receives walking. Walkabout puts the putter in the hand whose stick is used": "openxr: Stick, auf den die Laufbewegung geht. Walkabout legt den Schläger in die Hand mit Stickeingabe",
+    "openxr: stick that receives walking (most games, also with UEVR, move with the left stick)": "openxr: Stick, auf den die Laufbewegung geht (die meisten Spiele, auch mit UEVR, bewegen mit dem linken Stick)",
     "openxr: seconds over which the body-to-head alignment is trimmed while walking (0 = off)": "openxr: Sekunden, in denen die Körper-Kopf-Ausrichtung beim Gehen nachgeführt wird (0 = aus)",
     "openxr: direction of KAT yaw (measured on a C2+E: normal); auto detects it from joint head/body turns": "openxr: Drehsinn des KAT-Yaw (am C2+E gemessen: normal); auto erkennt ihn aus gemeinsamen "
     "Kopf-/Körperdrehungen",
@@ -113,7 +113,7 @@ DE = {
     "Sprint button (gamepad)": "Sprint-Taste (Gamepad)",
     "Sprint above deflection": "Sprint ab Ausschlag",
     "Sprint ends below deflection": "Sprint endet unter Ausschlag",
-    "Walking stick (Walkabout: putter hand)": "Stick für das Gehen (Walkabout: Schlägerhand)",
+    "Stick for walking": "Stick für das Gehen",
     "left": "links",
     "right": "rechts",
     "Walking direction": "Laufrichtung",

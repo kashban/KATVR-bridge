@@ -59,7 +59,7 @@ def fields():
             "vr",
             "xr_hand",
             "choice",
-            _("Walking stick (Walkabout: putter hand)"),
+            _("Stick for walking"),
             [("left", _("left")), ("right", _("right"))],
         ),
         (

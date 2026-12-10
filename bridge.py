@@ -54,8 +54,8 @@ def build_parser():
         "--xr-hand",
         dest="xr_hand",
         choices=["left", "right"],
-        default="right",
-        help=_("openxr: stick that receives walking. Walkabout puts the putter in the hand whose stick is used"),
+        default="left",
+        help=_("openxr: stick that receives walking (most games, also with UEVR, move with the left stick)"),
     )
     ap.add_argument(
         "--xr-trim",
@@ -102,7 +102,7 @@ def build_parser():
     ap.add_argument(
         "--xr-gesture",
         choices=["on", "off"],
-        default="on",
+        default="off",
         help=_(
             "openxr: hold both thumbstick clicks for 1 s to turn walking off and on in VR (the "
             "controllers vibrate; turning on also recenters)"

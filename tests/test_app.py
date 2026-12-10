@@ -81,14 +81,14 @@ class DefaultsTest(unittest.TestCase):
         self.assertEqual((o["hand"], o["touch"], o["gesture"], o["debug"]), ("left", False, False, True))
         o = runner.xr_options(parse())
         self.assertEqual(
-            (o["hand"], o["touch"], o["gesture"], o["debug"], o["output"]), ("right", True, True, False, "stick")
+            (o["hand"], o["touch"], o["gesture"], o["debug"], o["output"]), ("left", True, False, False, "stick")
         )
 
     def test_parser_defaults_documented(self):
         a = bridge.build_parser().parse_args([])
         self.assertEqual(
             (a.backend, a.xr_hand, a.xr_heading, a.xr_output, a.xr_gesture, a.rate),
-            ("vigem", "right", "body", "stick", "on", 100.0),
+            ("vigem", "left", "body", "stick", "off", 100.0),
         )
         self.assertIsNone(a.vmax)
 
@@ -333,10 +333,10 @@ class ConfigTest(unittest.TestCase):
 
     def test_args(self):
         p = bridge.build_parser()
-        a = config.args_from(p, {"vmax": 2.5, "unknown": 1, "xr_hand": "left"})
-        self.assertEqual((a.vmax, a.xr_hand, a.backend), (2.5, "left", "vigem"))
+        a = config.args_from(p, {"vmax": 2.5, "unknown": 1, "xr_hand": "right"})
+        self.assertEqual((a.vmax, a.xr_hand, a.backend), (2.5, "right", "vigem"))
         self.assertFalse(hasattr(a, "unknown"))
-        self.assertEqual(config.changed_values(p, a, ["vmax", "xr_hand", "backend"]), {"vmax": 2.5, "xr_hand": "left"})
+        self.assertEqual(config.changed_values(p, a, ["vmax", "xr_hand", "backend"]), {"vmax": 2.5, "xr_hand": "right"})
 
 
 try:
@@ -412,10 +412,10 @@ class GuiTest(unittest.TestCase):
 
     def test_choice_widget(self):
         a = self.app
-        a.vars["xr_hand"].set("left")
+        a.vars["xr_hand"].set("right")
         box = [w for w in a.root.winfo_children()]  # widgets exist
         self.assertTrue(box)
-        self.assertEqual(self.saved()["profiles"]["Default"], {"xr_hand": "left"})
+        self.assertEqual(self.saved()["profiles"]["Default"], {"xr_hand": "right"})
 
     def test_profiles(self):
         g, a = self.gui, self.app

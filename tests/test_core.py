@@ -186,7 +186,7 @@ class XrLayerEdgeTest(unittest.TestCase):
         )
         self.assertEqual((p._flags, p._output, p._speed), (xrlayer.FLAG_GESTURE, 1, 2.0))
         p.configure(touch=True, gesture=False)
-        self.assertEqual((p._flags, p._hand, p._heading, p._sign), (xrlayer.FLAG_TOUCH, 1, 1, 1))
+        self.assertEqual((p._flags, p._hand, p._heading, p._sign), (xrlayer.FLAG_TOUCH, 0, 1, 1))
 
     def test_update_seqlock_and_wrap(self):
         p = self.pad()
@@ -534,7 +534,10 @@ class MoreEdgeTest(unittest.TestCase):
         q = xrlayer.XrLayerPad.__new__(xrlayer.XrLayerPad)
         q.configure(**runner.xr_options(bridge.build_parser().parse_args([])))
         self.assertEqual(vars(p), vars(q))
-        self.assertEqual((p._output, p._trim, p._smooth, p._speed, p._deadband), (0, 20.0, 0.3, 1.5, 6.0))
+        self.assertEqual(
+            (p._output, p._trim, p._smooth, p._speed, p._deadband, p._hand, p._flags),
+            (0, 20.0, 0.3, 1.5, 6.0, 0, xrlayer.FLAG_TOUCH),
+        )
         import inspect
 
         a = inspect.signature(xrlayer.XrLayerPad.__init__).parameters

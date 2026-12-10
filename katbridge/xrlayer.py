@@ -111,7 +111,7 @@ class XrLayerPad:
     def __init__(
         self,
         heading="body",
-        hand="right",
+        hand="left",
         trim=20.0,
         yaw_sign="normal",
         debug=False,
@@ -120,7 +120,7 @@ class XrLayerPad:
         touch=True,
         output="stick",
         speed=1.5,
-        gesture=True,
+        gesture=False,
     ):
         if sys.platform != "win32":
             raise XrLayerError(_("The OpenXR layer is only available on Windows."))
@@ -136,7 +136,7 @@ class XrLayerPad:
     def configure(
         self,
         heading="body",
-        hand="right",
+        hand="left",
         trim=20.0,
         yaw_sign="normal",
         debug=False,
@@ -145,7 +145,7 @@ class XrLayerPad:
         touch=True,
         output="stick",
         speed=1.5,
-        gesture=True,
+        gesture=False,
     ):
         """Settings for the layer; they take effect with the next update(), also while a game runs."""
         self._deadband = float(deadband)

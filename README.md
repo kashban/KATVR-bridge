@@ -88,8 +88,8 @@ bridge.py ──shared memory "Local\KatBridgeXR"──> OpenXR layer in the gam
    head-relative direction.
 
 Options:
-- `--xr-stick left|right` (default `right`): the stick that receives walking. Walkabout puts the putter in the hand
-  whose stick is used, so this picks your putter hand.
+- `--xr-stick left|right` (default `left`): the stick that receives walking. Most games move with the left stick,
+  also when brought to VR with UEVR.
 - `--xr-heading body|head` (default `body`): walk where your body points, even while looking around; `head` = walk
   where you look. Body alignment is taken from the first value and with **R** (look straight ahead over your body
   while pressing it) and slowly trimmed while walking (`--xr-trim`, s, 0 = off).
@@ -103,9 +103,10 @@ Options:
 - Only actions bound **exclusively** to the thumbstick in the active controller profile are touched, so walking never
   fires a trigger or button.
 - Only one bridge with `--backend openxr` may run at a time; a second one refuses to start.
-- `--xr-gesture on|off` (default `on`): see below.
+- `--xr-gesture on|off` (default `off`): see below.
 
-**Walking on/off in VR:** hold **both thumbstick clicks for 1 second**. The controllers vibrate twice: walking is off
+**Walking on/off in VR** (`--xr-gesture on`): hold **both thumbstick clicks for 1 second**. Off by default, because
+pressing both thumbsticks also toggles Virtual Desktop's performance overlay. The controllers vibrate twice: walking is off
 (the treadmill no longer moves you, e.g. to stand still while putting). Hold again: one long vibration, walking is on and
 the direction is realigned, so look straight ahead over your body while doing it. For this the layer adds its own small
 action set to the game's; if a runtime refuses it, the layer log says so and everything else works as before.

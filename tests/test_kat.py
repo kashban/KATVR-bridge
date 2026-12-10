@@ -262,7 +262,7 @@ class XrLayerTest(unittest.TestCase):
                 output,
                 speed,
             ) = v
-            self.assertEqual((flags, output), (xrlayer.FLAG_TOUCH | xrlayer.FLAG_GESTURE, 1))
+            self.assertEqual((flags, output), (xrlayer.FLAG_TOUCH, 1))
             self.assertAlmostEqual(speed, 2.0, places=5)
             self.assertEqual(
                 (magic, version, connected, heading, hand, recenter, sign, debug), (0x5854414B, 5, 1, 0, 1, 1, -1, 0)
