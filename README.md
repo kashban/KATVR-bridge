@@ -7,9 +7,11 @@ walking data through the official KAT SDK and turns it into one of three outputs
 |---|---|---|
 | `vigem` (default) | Virtual Xbox 360 gamepad, left stick | Flat or VR games with gamepad support |
 | `vjoy` | vJoy DirectInput joystick | Games where an extra XInput pad collides (e.g. with Virtual Desktop's pad), Star Citizen |
-| `openxr` | Thumbstick of the VR controllers, injected by an OpenXR API layer | Native PC VR games on OpenXR, e.g. Walkabout Mini Golf (Rift version) |
+| `openxr` | Thumbstick of the VR controllers, injected by an OpenXR API layer | PC VR games on OpenXR: Unreal Engine games brought to VR with [UEVR](https://github.com/praydog/UEVR), and native OpenXR titles |
 
-Tested with a C2+ Enhanced in Star Citizen, Black Mesa and Walkabout Mini Golf (incl. multiplayer).
+Tested with a C2+ Enhanced in Star Citizen, Black Mesa, Demo401 (a Titanic walk-through, in VR with UEVR) and Walkabout
+Mini Golf (Rift version). For SteamVR games, use
+KAT Gateway itself; it supports them better than this bridge could.
 
 ```
 Treadmill ──USB──> KAT Gateway ──> KATSDKWarpper.dll ──> bridge.py ──> virtual gamepad / vJoy / OpenXR layer ──> game
@@ -47,6 +49,27 @@ named profiles (for example one per game) in `%APPDATA%\KatBridge\config.json`; 
 makes it a one-click start. With Virtual Desktop you can use the app from inside VR through VD's desktop view.
 `bridge.py` keeps working as before.
 
+## Shortcuts
+| Action | How |
+|---|---|
+| Recenter the direction | **R** in the console window of `bridge.py` (it needs the keyboard focus), or **Recenter direction** in the desktop app |
+| Quit the bridge | **Ctrl+C** in the console, or **Stop** in the desktop app |
+| Walking off/on in VR (`openxr`, only with `--xr-gesture on`) | Hold **both thumbstick clicks for 1 second**; turning on also recenters |
+
+**How to recenter:** stand straight, look straight ahead over your body, then press R or the button. Do this when "forward"
+is off, and after recalibrating the treadmill in KAT Gateway. With `openxr`, the first value after the start already
+aligns the direction, so look straight ahead then, too. From inside VR, reach the desktop app through Virtual Desktop's
+desktop view.
+
+Shortcuts of other programs that are useful to know, or that collide with the gesture:
+
+| Program | Shortcut |
+|---|---|
+| UEVR | **Insert** or **both thumbstick clicks**: open the menu. With the menu open, hold **RT** and press **Y** = recenter view, **B** = reset camera offset, **X** = reset standing origin |
+| Virtual Desktop | **Both thumbstick clicks**: performance overlay. **Hold the left menu button**: Virtual Desktop menu |
+
+UEVR's "recenter view" only turns the picture; it does not realign the treadmill.
+
 ## Stick mapping (all backends)
 Body-relative speed (m/s) becomes the stick: forward = up, backward = down, sideways = left/right.
 - `--deadzone` (m/s), `--vmax` (m/s for full deflection), `--expo` (curve, <1 = more deflection when walking slowly),
@@ -72,7 +95,8 @@ Run `python bridge.py --help` for all options.
 ## VR games via OpenXR (`--backend openxr`)
 VR games read the motion controllers, not a gamepad. `openxr-layer/` is an implicit OpenXR API layer that runs inside
 the game and adds the KAT vector to the game's thumbstick action. The game itself is not modified. Requirement: the
-game uses OpenXR (check the game folder for `openxr_loader.dll`, or Unity with OpenXR). Tested with Virtual Desktop
+game uses OpenXR (UEVR does if you select it, see below; otherwise check the game folder for `openxr_loader.dll`). Games
+need free movement with the stick; teleport-only games do not benefit. Tested with Virtual Desktop
 (VDXR) as the runtime; other OpenXR runtimes should work the same way.
 
 ```
@@ -87,7 +111,20 @@ bridge.py ──shared memory "Local\KatBridgeXR"──> OpenXR layer in the gam
 3. `python bridge.py --backend openxr`, then start the game. In the game, enable smooth locomotion with
    head-relative direction.
 
-Options:
+### Unreal Engine games with UEVR
+1. In the UEVR injector, select **OpenXR** as the runtime (not OpenVR), otherwise the layer is not loaded.
+2. Start `python bridge.py --backend openxr`, or the desktop app with the output "VR controllers (OpenXR layer)".
+3. Start the game and inject UEVR.
+4. In the UEVR menu, set **Movement Orientation** to **Head/HMD**. The default "Game" leaves the direction to the game,
+   and the bridge's body direction is then wrong.
+5. Look straight ahead over your body and recenter (see [Shortcuts](#shortcuts)).
+
+Leave `--xr-gesture` off: UEVR opens its menu with the same thumbstick clicks.
+
+If nothing moves, open `%LOCALAPPDATA%\KatBridgeXR\layer-<exe>.log`. No file: UEVR is not using OpenXR, or the layer is
+not registered. "KAT data arriving" and "Aligned" show that the bridge is connected.
+
+### Options
 - `--xr-stick left|right` (default `left`): the stick that receives walking. Most games move with the left stick,
   also when brought to VR with UEVR.
 - `--xr-heading body|head` (default `body`): walk where your body points, even while looking around; `head` = walk
@@ -106,18 +143,20 @@ Options:
 - `--xr-gesture on|off` (default `off`): see below.
 
 **Walking on/off in VR** (`--xr-gesture on`): hold **both thumbstick clicks for 1 second**. Off by default, because
-pressing both thumbsticks also toggles Virtual Desktop's performance overlay. The controllers vibrate twice: walking is off
-(the treadmill no longer moves you, e.g. to stand still while putting). Hold again: one long vibration, walking is on and
+pressing both thumbsticks also opens the UEVR menu and toggles Virtual Desktop's performance overlay. The controllers
+vibrate twice: walking is off (the treadmill no longer moves you). Hold again: one long vibration, walking is on and
 the direction is realigned, so look straight ahead over your body while doing it. For this the layer adds its own small
 action set to the game's; if a runtime refuses it, the layer log says so and everything else works as before.
 
-Notes:
+### Notes
 - The layer is loaded into **every** OpenXR game but does nothing while the bridge is not running. To disable it for
   one launch, set the environment variable `DISABLE_XR_APILAYER_KATBRIDGE_walk=1`; to remove it, run
   `install.ps1 -Uninstall`.
 - Diagnostics: `%LOCALAPPDATA%\KatBridgeXR\layer-<exe>.log` (bindings, active profile, alignment). With
   `--log file.csv` the layer also writes `frames-<exe>.csv`.
-- Top walking speed is set in the game (Walkabout: m/s slider).
+- Top walking speed is set by the game.
+- Walkabout Mini Golf works, but is not a good fit: it only moves forward, without side steps or walking backward, so
+  lining up a putt is tedious. It moves with the stick of the putter hand (`--xr-stick right` for right-handers).
 
 ## Disclaimer
 Not affiliated with KAT VR. Virtual input devices and OpenXR layers are common, but online games may treat injected
