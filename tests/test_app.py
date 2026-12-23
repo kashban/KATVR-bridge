@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import bridge
-from katbridge import config, runner
+from katbridge import config, runner, theme
 
 
 def walk(connected=True, vx=0.0, vz=0.0, yaw=0.0, motion=4, lstatic=0, rstatic=0, name="KATWalkC2"):
@@ -312,7 +312,13 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(config.load(self.path), config.empty(), content)
 
     def test_roundtrip_and_repair(self):
-        data = {"profile": "VR", "autostart": True, "profiles": {"VR": {"backend": "openxr"}, "Flat": {}}}
+        data = {
+            "profile": "VR",
+            "autostart": True,
+            "weight": 80.0,
+            "distance_scale": 0.7,
+            "profiles": {"VR": {"backend": "openxr"}, "Flat": {}},
+        }
         config.save(data, self.path)
         self.assertFalse(os.path.exists(self.path + ".tmp"))
         self.assertEqual(config.load(self.path), data)
@@ -447,13 +453,28 @@ class GuiTest(unittest.TestCase):
         a._save_autostart()
         self.assertTrue(config.load(self.path)["autostart"])
 
+    def test_main_shows_the_complete_window(self):
+        seen = []
+
+        def mainloop(root):
+            seen.append((root.state(), [type(w).__name__ for w in root.winfo_children()]))
+            root.destroy()
+
+        env = {"KATBRIDGE_CONFIG": os.path.join(self.dir, "main.json")}
+        with mock.patch.dict(os.environ, env), mock.patch.object(self.gui.tk.Tk, "mainloop", mainloop):
+            self.gui.main()
+        state, children = seen[0]
+        self.assertEqual(state, "normal")
+        self.assertNotIn("Splash", children)
+        self.assertIn("Lane", children)
+
     def test_start_stop_and_live_view(self):
         a = self.app
         started = []
 
         class FakeWorker:
-            def __init__(self, args, say):
-                self.args, self.say = args, say
+            def __init__(self, args, say, session):
+                self.args, self.say, self.session = args, say, session
                 self.state = "running"
                 self.alive = True
                 self.status = runner.Status(True, "KATWalkC2", 0.1, 2.0, 15.0, 0.25, 0.5)
@@ -490,12 +511,15 @@ class GuiTest(unittest.TestCase):
             a._poll()
             self.assertIn("recentered", a.log.get("1.0", "end"))
             self.assertIn("KATWalkC2", a.live_lbl.cget("text"))
-            self.assertEqual(a.canvas.coords(a.dot), [104.0, 44.0, 116.0, 56.0])
+            self.assertEqual(a.canvas.coords(a.dot), [a.centre + 0.25 * a.reach, a.centre - 0.5 * a.reach])
+            self.assertEqual(a.lane.color, theme.YELLOW)
+            self.assertGreater(a.lane.offset, 0.0)  # moves with the walking speed
             self.assertEqual(a.start_btn.cget("text"), self.gui._("Stop"))
             a.toggle()
             a._poll()
             self.assertEqual(a.start_btn.cget("text"), self.gui._("Start"))
-            self.assertEqual(a.canvas.coords(a.dot), [84.0, 84.0, 96.0, 96.0])
+            self.assertEqual(a.canvas.coords(a.dot), [a.centre, a.centre])
+            self.assertEqual(a.lane.color, theme.LINE)
         finally:
             self.gui.Worker = orig
 

@@ -8,6 +8,7 @@ import json
 import os
 
 DEFAULT_PROFILE = "Default"
+DEFAULT_WEIGHT = 75.0  # kg, for the energy estimate
 
 
 def config_path():
@@ -19,7 +20,18 @@ def config_path():
 
 
 def empty():
-    return {"profile": DEFAULT_PROFILE, "autostart": False, "profiles": {DEFAULT_PROFILE: {}}}
+    return {
+        "profile": DEFAULT_PROFILE,
+        "autostart": False,
+        "weight": DEFAULT_WEIGHT,
+        "distance_scale": 1.0,
+        "profiles": {DEFAULT_PROFILE: {}},
+    }
+
+
+def positive(value, default):
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")
+    return float(value) if ok else default
 
 
 def load(path=None):
@@ -36,6 +48,8 @@ def load(path=None):
     if data.get("profile") not in data["profiles"]:
         data["profile"] = next(iter(data["profiles"]))
     data["autostart"] = bool(data.get("autostart", False))
+    data["weight"] = positive(data.get("weight"), DEFAULT_WEIGHT)
+    data["distance_scale"] = positive(data.get("distance_scale"), 1.0)
     return data
 
 

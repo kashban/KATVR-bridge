@@ -15,6 +15,7 @@ try:
 except ImportError:
     msvcrt = None  # type: ignore[assignment]
 
+from katbridge import config, stats
 from katbridge.i18n import _
 from katbridge.mapping import StickConfig
 from katbridge.runner import SPRINT_BUTTONS, VR_STICK_DEFAULTS, Bridge, BridgeError  # noqa: F401 (re-exported)
@@ -216,13 +217,64 @@ def build_parser():
         "--show-sdk-messages", action="store_true", help=_("Do not hide the KAT DLL's console messages at startup")
     )
     ap.add_argument("--log", default=None, help=_("CSV log (time, KAT values, standing, output) for troubleshooting"))
+    ap.add_argument(
+        "--stats-name",
+        default=config.DEFAULT_PROFILE,
+        help=_("Name under which the walking statistics are stored, for example the game"),
+    )
+    ap.add_argument("--no-stats", action="store_true", help=_("Do not store walking statistics"))
+    ap.add_argument(
+        "--weight",
+        type=float,
+        default=None,
+        help=_("Body weight in kg for the energy estimate (default: the desktop app's setting)"),
+    )
+    ap.add_argument(
+        "--distance-scale",
+        type=float,
+        default=None,
+        help=_("Correction factor for the distance (default: the desktop app's setting)"),
+    )
+    ap.add_argument("--show-stats", action="store_true", help=_("Show the stored walking statistics and quit"))
     return ap
+
+
+def new_session(args):
+    """The statistics of this run; a dry run counts, but stores nothing."""
+    saved = config.load()
+    return stats.Session(
+        args.stats_name,
+        weight=config.positive(args.weight, saved["weight"]),
+        scale=config.positive(args.distance_scale, saved["distance_scale"]),
+        path=None if args.no_stats or args.dry_run else stats.sessions_path(),
+    )
+
+
+def summary(counters):
+    return _("{steps} steps, {distance}, {time} walking, about {kcal:.0f} kcal").format(
+        steps=counters["steps"],
+        distance=stats.fmt_distance(counters["distance_m"]),
+        time=stats.fmt_time(counters["walk_s"]),
+        kcal=counters["kcal"],
+    )
+
+
+def show_stats():
+    totals = stats.totals(stats.load())
+    if not totals:
+        print(_("No walking statistics stored yet."))
+    for name, t in totals.items():
+        print(_("{name} ({n} sessions): {summary}").format(name=name, n=t["sessions"], summary=summary(t)))
 
 
 def main():
     args = build_parser().parse_args()
+    if args.show_stats:
+        show_stats()
+        return
+    session = new_session(args)
     try:
-        bridge = Bridge(args)
+        bridge = Bridge(args, session=session)
         bridge.open()
     except (BridgeError, ValueError) as e:
         sys.exit(_("ERROR: {e}").format(e=e))
@@ -254,6 +306,7 @@ def main():
         print("\n" + _("Quitting ..."))
     finally:
         bridge.close()
+        print(_("This session: {summary}").format(summary=summary(session.record())))
 
 
 if __name__ == "__main__":

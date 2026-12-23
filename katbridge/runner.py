@@ -247,8 +247,9 @@ def xr_options(args):
 
 
 class Bridge:
-    def __init__(self, args, sdk=None, say=print):
+    def __init__(self, args, sdk=None, say=print, session=None):
         self.args = apply_backend_defaults(args)
+        self.session = session  # stats.Session, counts and stores the walking
         self.sdk = sdk
         self.pad: Any = None
         self.say = say
@@ -375,6 +376,9 @@ class Bridge:
 
         self.pad.set(x, y, sprint, turn)
         self.pad.update()
+        if self.session is not None:
+            self.session.update(s, standing, dt)
+            self.save_session(only_if_due=True)
         self.status = Status(
             s.connected, s.name, s.speed[0], s.speed[2], s.yaw, x, y, turn, standing, stop, sprint, self.heading.rel
         )
@@ -387,6 +391,18 @@ class Bridge:
                 f"{int(standing)};{int(stop)};{x:.3f};{y:.3f};{turn:.3f};{getattr(self.pad, 'last_tick', 0)}\n"
             )
         return self.status
+
+    def save_session(self, only_if_due=False):
+        """Stores the statistics; a full or write-protected disk must not stop the walking."""
+        if self.session is None:
+            return
+        try:
+            if only_if_due:
+                self.session.save_if_due()
+            else:
+                self.session.save()
+        except OSError as e:
+            self.say(_("Cannot save statistics: {e}").format(e=e))
 
     def run(self, stop, on_status=None):
         """Loop at args.rate until stop() returns True."""
@@ -406,6 +422,7 @@ class Bridge:
         """Releases the output device and the SDK. keep_sdk=True returns the still loaded SDK instead, for a
         restart with other settings (the KAT DLL is not meant to be loaded twice)."""
         sdk = self.sdk
+        self.save_session()
         try:
             if self.pad is not None:
                 self.pad.set(0.0, 0.0, False, 0.0)
@@ -427,9 +444,10 @@ class Worker(threading.Thread):
     """Runs a Bridge in the background for the desktop app. update() and recenter() may be called from
     any thread; the worker applies them between two steps and restarts the bridge if a setting needs it."""
 
-    def __init__(self, args, say=print, sdk=None):
+    def __init__(self, args, say=print, sdk=None, session=None):
         super().__init__(daemon=True)
         self.args = args
+        self.session = session  # assign another one to begin a new session while running
         self.say = say
         self.status = Status()
         self.state = "starting"  # starting, running, stopped, error
@@ -451,7 +469,7 @@ class Worker(threading.Thread):
 
     def _open(self, args, sdk, wait):
         self.state = "starting"
-        bridge = Bridge(args, sdk=sdk, say=self.say)
+        bridge = Bridge(args, sdk=sdk, say=self.say, session=self.session)
         try:
             bridge.open(wait=wait, stop=self._halt.is_set)
         except BaseException:
@@ -485,6 +503,10 @@ class Worker(threading.Thread):
                         bridge = self._open(args, sdk, wait=False)
                         last = time.perf_counter()
                         continue
+                session = self.session
+                if session is not bridge.session:
+                    bridge.save_session()
+                    bridge.session = session
                 if self._recenter:
                     self._recenter = False
                     bridge.recenter()
