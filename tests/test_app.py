@@ -453,6 +453,21 @@ class GuiTest(unittest.TestCase):
         a._save_autostart()
         self.assertTrue(config.load(self.path)["autostart"])
 
+    def test_main_shows_the_complete_window(self):
+        seen = []
+
+        def mainloop(root):
+            seen.append((root.state(), [type(w).__name__ for w in root.winfo_children()]))
+            root.destroy()
+
+        env = {"KATBRIDGE_CONFIG": os.path.join(self.dir, "main.json")}
+        with mock.patch.dict(os.environ, env), mock.patch.object(self.gui.tk.Tk, "mainloop", mainloop):
+            self.gui.main()
+        state, children = seen[0]
+        self.assertEqual(state, "normal")
+        self.assertNotIn("Splash", children)
+        self.assertIn("Lane", children)
+
     def test_start_stop_and_live_view(self):
         a = self.app
         started = []

@@ -126,6 +126,7 @@ BACKENDS = [
 STATES = {"starting": _("starting ..."), "running": _("running"), "stopped": _("stopped"), "error": _("error")}
 STATE_COLORS = {"running": theme.WALK, "starting": theme.YELLOW, "error": theme.STOP}
 POLL_MS = 50
+CLAIM = _("Your steps in any game")
 
 
 def _set_rounded(var, step, value):
@@ -133,7 +134,7 @@ def _set_rounded(var, step, value):
 
 
 class App:
-    def __init__(self, root, cfg_path=None, stats_path=None):
+    def __init__(self, root, cfg_path=None, stats_path=None, look=None):
         self.root = root
         self.cfg_path = cfg_path
         self.stats_path = stats_path or stats.sessions_path()
@@ -146,7 +147,7 @@ class App:
         self._loading = False
         self._apply_job = None
         root.title("KAT Bridge")
-        self.theme = theme.Theme(root)
+        self.theme = look or theme.Theme(root)
         root.protocol("WM_DELETE_WINDOW", self.quit)
         self._build()
         self.load_profile(self.data["profile"])
@@ -211,7 +212,7 @@ class App:
         name = ttk.Frame(top)
         name.pack(side="left")
         ttk.Label(name, text="KAT Bridge", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(name, text=_("Your steps in any game"), style="Claim.TLabel").pack(anchor="w")
+        ttk.Label(name, text=CLAIM, style="Claim.TLabel").pack(anchor="w")
         self.start_btn = ttk.Button(top, text=_("Start"), width=9, style="Go.TButton", command=self.toggle)
         self.start_btn.pack(side="right")
         self.state_lbl = ttk.Label(top, text=STATES["stopped"], style="State.TLabel")
@@ -625,7 +626,17 @@ def main():
     except (AttributeError, OSError):
         pass
     root = tk.Tk()
-    App(root)
+    root.withdraw()  # shown when it is complete
+    look = theme.Theme(root)
+    splash = theme.Splash(look, CLAIM)
+    try:
+        App(root, look=look)
+        root.update_idletasks()
+        theme.centre(root, root.winfo_reqwidth(), root.winfo_reqheight())
+        root.deiconify()
+        root.update()
+    finally:
+        splash.destroy()
     root.mainloop()
 
 

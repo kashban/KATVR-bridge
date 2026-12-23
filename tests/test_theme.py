@@ -39,7 +39,7 @@ class ImageTest(unittest.TestCase):
         self.assertEqual(on[6, 11][:3], theme.rgb(theme.ASPHALT))  # the tick's lower corner
 
     def test_groove(self):
-        p = pixels(theme.groove(17))
+        p = pixels(theme.groove(17, 4))
         self.assertEqual((p[0, 8][3], p[0, 0][3]), (255, 0))
 
 
@@ -62,6 +62,18 @@ class ThemeTest(unittest.TestCase):
         with mock.patch.object(theme.sys, "platform", "linux"):
             self.assertGreater(theme.system_dpi(self.root), 0)
             self.theme._window(self.root)
+
+    def test_splash(self):
+        splash = theme.Splash(self.theme, "claim")
+        self.assertEqual(splash.state(), "normal")
+        middle = splash.winfo_x() + splash.winfo_width() / 2
+        self.assertAlmostEqual(middle, splash.winfo_screenwidth() / 2, delta=2)
+        splash.destroy()
+
+    def test_centre_keeps_a_large_window_on_the_screen(self):
+        window = mock.Mock(**{"winfo_screenwidth.return_value": 1000, "winfo_screenheight.return_value": 600})
+        theme.centre(window, 400, 800)
+        window.geometry.assert_called_once_with("+300+0")
 
     def test_lane(self):
         lane = theme.Lane(self.root, self.theme)

@@ -91,10 +91,11 @@ def check_box(size, on):
     return png(size, size, pixel)
 
 
-def groove(height):
-    """The slider's track: a thin line in the middle of a transparent strip."""
+def groove(height, width=600):
+    """The slider's track: a thin line in the middle of a transparent strip. Tk repeats it to the slider's width,
+    which is very slow for a narrow image (a second for the whole window), so it is as wide as a slider gets."""
     half = max(1.0, height / 14)
-    return png(4, height, lambda _x, y: (LINE, half - abs(y - height / 2) + 0.5))
+    return png(width, height, lambda _x, y: (LINE, half - abs(y - height / 2) + 0.5))
 
 
 def system_dpi(root):
@@ -137,7 +138,7 @@ class Theme:
         fits = [n for n in LOGO_SIZES if n <= self.px(size)] or LOGO_SIZES[:1]
         try:
             with open(os.path.join(ASSETS, f"logo-{fits[-1]}.png"), "rb") as f:
-                return self.image("logo", f.read())
+                return self.image(f"logo-{fits[-1]}", f.read())
         except OSError:
             return None
 
@@ -274,6 +275,34 @@ class Theme:
         )
         s.layout("Panel.Horizontal.TScale", s.layout("Horizontal.TScale"))
         s.configure("Panel.Horizontal.TScale", background=PANEL)
+
+
+def centre(window, width, height):
+    x, y = (window.winfo_screenwidth() - width) // 2, (window.winfo_screenheight() - height) // 2
+    window.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+
+class Splash(tk.Toplevel):
+    """Logo and name while the window is built behind it. destroy() it when the window is there."""
+
+    def __init__(self, look, claim):
+        super().__init__(look.root, background=ASPHALT, highlightthickness=1, highlightbackground=LINE)
+        self.withdraw()
+        self.overrideredirect(True)
+        self.attributes("-topmost", True)
+        px = look.px
+        logo = look.logo(96)
+        if logo:
+            ttk.Label(self, image=logo).pack(pady=(px(28), px(12)))
+        ttk.Label(self, text="KAT Bridge", style="Title.TLabel").pack(padx=px(80))
+        ttk.Label(self, text=claim, style="Claim.TLabel").pack(pady=(0, px(20)))
+        lane = Lane(self, look)
+        lane.color = YELLOW
+        lane.pack(fill="x", pady=(0, px(20)))
+        self.update_idletasks()
+        centre(self, self.winfo_reqwidth(), self.winfo_reqheight())
+        self.deiconify()
+        self.update()
 
 
 class Lane(tk.Canvas):
