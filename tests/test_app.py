@@ -312,7 +312,13 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(config.load(self.path), config.empty(), content)
 
     def test_roundtrip_and_repair(self):
-        data = {"profile": "VR", "autostart": True, "profiles": {"VR": {"backend": "openxr"}, "Flat": {}}}
+        data = {
+            "profile": "VR",
+            "autostart": True,
+            "weight": 80.0,
+            "distance_scale": 0.7,
+            "profiles": {"VR": {"backend": "openxr"}, "Flat": {}},
+        }
         config.save(data, self.path)
         self.assertFalse(os.path.exists(self.path + ".tmp"))
         self.assertEqual(config.load(self.path), data)
@@ -452,8 +458,8 @@ class GuiTest(unittest.TestCase):
         started = []
 
         class FakeWorker:
-            def __init__(self, args, say):
-                self.args, self.say = args, say
+            def __init__(self, args, say, session):
+                self.args, self.say, self.session = args, say, session
                 self.state = "running"
                 self.alive = True
                 self.status = runner.Status(True, "KATWalkC2", 0.1, 2.0, 15.0, 0.25, 0.5)

@@ -9,11 +9,11 @@ to the selected profile. The command line (bridge.py) keeps working as before.
 import queue
 import tkinter as tk
 from functools import partial
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import font, messagebox, simpledialog, ttk
 from typing import Any
 
 import bridge
-from katbridge import config
+from katbridge import config, stats
 from katbridge.i18n import _
 from katbridge.runner import SPRINT_BUTTONS, Worker, apply_backend_defaults, stick_defaults
 
@@ -130,9 +130,10 @@ def _set_rounded(var, step, value):
 
 
 class App:
-    def __init__(self, root, cfg_path=None):
+    def __init__(self, root, cfg_path=None, stats_path=None):
         self.root = root
         self.cfg_path = cfg_path
+        self.stats_path = stats_path or stats.sessions_path()
         self.parser = bridge.build_parser()
         self.defaults_ns = self.parser.parse_args([])
         self.data = config.load(cfg_path)
@@ -164,7 +165,7 @@ class App:
         self.vars["backend"].trace_add("write", lambda *_a: self.changed())
         self.backend_box = self._choice(top, "backend", BACKENDS, width=30)
         self.backend_box.pack(side="left", padx=4)
-        self._backend_shown = None
+        self._backend_shown: Any = None
 
         prof = ttk.Frame(r, padding=(8, 0))
         prof.pack(fill="x")
@@ -194,9 +195,12 @@ class App:
         self.canvas.create_line(90, 10, 90, 170, fill="#ccc")
         self.canvas.create_line(10, 90, 170, 90, fill="#ccc")
         self.dot = self.canvas.create_oval(84, 84, 96, 96, fill="#2a7", outline="")
-        self.live_lbl = ttk.Label(live, text="", justify="left", width=30)
+        self.live_lbl = ttk.Label(live, text="", justify="left", width=38)
         self.live_lbl.pack(pady=6)
         ttk.Button(live, text=_("Recenter direction"), command=self.recenter).pack(fill="x")
+        ttk.Label(live, text=_("This session")).pack(anchor="w", pady=(10, 0))
+        self.session_lbl = ttk.Label(live, text="", justify="left", width=38)
+        self.session_lbl.pack()
 
         nb = ttk.Notebook(body)
         nb.pack(side="left", fill="both", expand=True, padx=(8, 0))
@@ -209,11 +213,49 @@ class App:
         for tab, dest, kind, label, opt in fields():
             self._field(pages[tab], rows[tab], dest, kind, label, opt)
             rows[tab] += 1
+        page = ttk.Frame(nb, padding=8)
+        nb.add(page, text=_("Statistics"))
+        self._build_stats(page)
+        nb.bind("<<NotebookTabChanged>>", lambda _e: self.show_totals())
 
         logf = ttk.LabelFrame(r, text=_("Messages"), padding=4)
         logf.pack(fill="both", padx=8, pady=(0, 8))
         self.log = tk.Text(logf, height=6, state="disabled", wrap="word")
         self.log.pack(fill="both", expand=True)
+
+    def _build_stats(self, page):
+        """Weight and distance factor apply to all profiles, so they are not among the profile's fields."""
+        page.columnconfigure(1, weight=1)
+        self.person_vars = {}
+        for row, (key, label, lo, hi, step) in enumerate(
+            [
+                ("weight", _("Body weight (kg, for the energy estimate)"), 20, 250, 1),
+                ("distance_scale", _("Distance factor (KAT Gateway's distance / this distance)"), 0.1, 3.0, 0.01),
+            ]
+        ):
+            var = self.person_vars[key] = tk.DoubleVar(value=self.data[key])
+            ttk.Label(page, text=label).grid(row=row, column=0, sticky="w", pady=2, padx=(0, 8))
+            ttk.Spinbox(page, from_=lo, to=hi, increment=step, textvariable=var, width=7).grid(
+                row=row, column=1, sticky="e"
+            )
+            var.trace_add("write", lambda *_a: self._save_person())
+        columns = [
+            ("name", _("Profile"), 130),
+            ("sessions", _("Sessions"), 70),
+            ("time", _("Walking time"), 80),
+            ("steps", _("Steps"), 70),
+            ("distance", _("Distance"), 80),
+            ("kcal", _("kcal"), 60),
+        ]
+        # the row height does not follow the font by itself: rows are cut off on high-DPI screens
+        line = font.nametofont("TkDefaultFont").metrics("linespace")
+        ttk.Style(self.root).configure("Treeview", rowheight=line + 6)
+        self.totals = ttk.Treeview(page, columns=[c for c, _t, _w in columns], show="headings", height=8)
+        for key, title, width in columns:
+            self.totals.heading(key, text=title)
+            self.totals.column(key, width=width, anchor="w" if key == "name" else "e")
+        self.totals.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
+        page.rowconfigure(2, weight=1)
 
     def _choice(self, parent, dest, options, width=28):
         labels = [lbl for _v, lbl in options]
@@ -348,6 +390,9 @@ class App:
         self.data["profiles"][self.data["profile"]] = self.profile_values(self.collect())
         self.save()
         if self.worker and self.worker.is_alive():
+            session = self.worker.session
+            if session.name != self.data["profile"] or (session.path is None) != args.dry_run:
+                self.worker.session = self.new_session(args)  # the walking so far belongs to the previous one
             self.worker.update(args)
 
     def save(self):
@@ -387,6 +432,61 @@ class App:
         self.data["autostart"] = self.autostart_var.get()
         self.save()
 
+    # ---- statistics ----
+
+    def new_session(self, args):
+        """Counts for the current profile; a dry run stores nothing."""
+        return stats.Session(
+            self.data["profile"],
+            weight=self.data["weight"],
+            scale=self.data["distance_scale"],
+            path=None if args.dry_run else self.stats_path,
+        )
+
+    def _save_person(self):
+        for key, var in self.person_vars.items():
+            try:
+                self.data[key] = config.positive(var.get(), self.data[key])
+            except tk.TclError:  # half-typed number
+                continue
+        if self.worker and self.worker.is_alive():
+            self.worker.session.weight = self.data["weight"]
+            self.worker.session.scale = self.data["distance_scale"]
+        self.save()
+
+    def show_totals(self):
+        records = {r["id"]: r for r in stats.load(self.stats_path)}
+        if self.worker and self.worker.is_alive() and self.worker.session.path:
+            current = self.worker.session.record()
+            records[current["id"]] = current
+        self.totals.delete(*self.totals.get_children())
+        for name, t in stats.totals(records.values()).items():
+            self.totals.insert(
+                "",
+                "end",
+                values=(
+                    name,
+                    t["sessions"],
+                    stats.fmt_time(t["walk_s"]),
+                    t["steps"],
+                    stats.fmt_distance(t["distance_m"]),
+                    f"{t['kcal']:.0f}",
+                ),
+            )
+
+    def _show_session(self):
+        r = self.worker.session.record()
+        self.session_lbl.configure(
+            text="\n".join(
+                [
+                    _("Steps: {n}").format(n=r["steps"]),
+                    _("Distance: {distance}").format(distance=stats.fmt_distance(r["distance_m"])),
+                    _("Walking time: {time}").format(time=stats.fmt_time(r["walk_s"])),
+                    _("Energy: about {kcal:.0f} kcal").format(kcal=r["kcal"]),
+                ]
+            )
+        )
+
     # ---- bridge ----
 
     def toggle(self):
@@ -399,7 +499,7 @@ class App:
         args = self.collect()
         if args is None:
             return
-        self.worker = Worker(args, say=self.say)
+        self.worker = Worker(args, say=self.say, session=self.new_session(args))
         self.worker.start()
 
     def recenter(self):
@@ -425,6 +525,8 @@ class App:
         self.state_lbl.configure(text=STATES.get(state, state))
         self.start_btn.configure(text=_("Stop") if alive else _("Start"))
         st = self.worker.status if alive else None
+        if self.worker:
+            self._show_session()
         if st is not None:
             r = 80
             cx, cy = 90 + st.x * r, 90 - st.y * r

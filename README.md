@@ -49,6 +49,21 @@ named profiles (for example one per game) in `%APPDATA%\KatBridge\config.json`; 
 makes it a one-click start. With Virtual Desktop you can use the app from inside VR through VD's desktop view.
 `bridge.py` keeps working as before.
 
+## Walking statistics
+KAT Gateway records only SteamVR games. The bridge therefore counts by itself: steps, distance, walking time and an
+estimate of the energy used, for every session with the bridge.
+- **Desktop app:** the running session is shown under the live view, the totals per profile on the **Statistics** tab.
+  Use one profile per game to get statistics per game. Switching the profile begins a new session.
+- **Console:** `python bridge.py --backend openxr --stats-name "Demo401"` stores under that name (default `Default`),
+  `python bridge.py --show-stats` lists the totals, `--no-stats` stores nothing.
+- **Distance factor:** the speed from the SDK is not calibrated, and the raw distance is usually longer than Gateway's.
+  To correct it, set the factor to 1, play a SteamVR game with Gateway as usual while the app runs with "Dry run"
+  (Advanced tab) switched on, and set the factor to Gateway's distance divided by the app's.
+- **Energy** is an estimate for walking on level ground (ACSM formula) from speed and body weight; Gateway uses its own
+  formula and will show other numbers.
+
+The sessions are stored only on your PC, in `%APPDATA%\KatBridge\sessions.jsonl`. A dry run counts but stores nothing.
+
 ## Shortcuts
 | Action | How |
 |---|---|
