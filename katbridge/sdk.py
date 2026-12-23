@@ -9,6 +9,7 @@ the master process path from shared memory and loads KATNativeSDK.dll from
 there.
 """
 
+import contextlib
 import ctypes
 import math
 import os
@@ -184,7 +185,5 @@ class KatSdk:
         self._dll.ForceConnect(serial.encode("ascii"))
 
     def unload(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self._dll.UnloadSDKLibrary()
-        except Exception:
-            pass

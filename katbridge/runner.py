@@ -4,12 +4,14 @@ Bridge(args).open() loads the SDK and creates the output device, step() polls th
 sends the result, apply() changes settings while running.
 """
 
+import contextlib
 import ctypes
 import os
 import sys
 import threading
 import time
 from dataclasses import dataclass
+from typing import Any
 
 from katbridge.i18n import _
 from katbridge.mapping import StickConfig, StickMapper
@@ -29,8 +31,13 @@ SPRINT_BUTTONS = {
 
 # VR games (--backend openxr): quicker start. Replayed from the Walkabout log: half deflection after
 # 0.2-0.45 s instead of 1-1.5 s; normal walking is ~0.8, top speed is set in the game.
-VR_STICK_DEFAULTS = dict(vmax=3.0, deadzone=0.2, expo=0.6, smooth=0.12)
-FLAT_STICK_DEFAULTS = dict(vmax=StickConfig.vmax, deadzone=StickConfig.deadzone, expo=StickConfig.expo, smooth=0.25)
+VR_STICK_DEFAULTS = {"vmax": 3.0, "deadzone": 0.2, "expo": 0.6, "smooth": 0.12}
+FLAT_STICK_DEFAULTS = {
+    "vmax": StickConfig.vmax,
+    "deadzone": StickConfig.deadzone,
+    "expo": StickConfig.expo,
+    "smooth": 0.25,
+}
 
 # Changing one of these needs a new output device or SDK instance; everything else applies live.
 RESTART_KEYS = ("backend", "dry_run", "dll", "serial", "vjoy_id", "vjoy_dll", "vjoy_sprint_button", "sprint", "log")
@@ -128,7 +135,7 @@ class VJoyPad:
         self._dev.close()
 
 
-class quiet_native:
+class quiet_native:  # noqa: N801 (used like a function)
     """Suppresses the KAT DLL's console output meanwhile (C level, fd 1 and 2)."""
 
     def __init__(self, enabled=True):
@@ -151,10 +158,8 @@ class quiet_native:
     def __exit__(self, *exc):
         if self._saved:
             for name in ("ucrtbase", "msvcrt"):  # flush the DLL's C buffers while still redirected
-                try:
+                with contextlib.suppress(OSError, AttributeError):
                     getattr(ctypes.cdll, name).fflush(None)
-                except (OSError, AttributeError):
-                    pass
             os.dup2(self._saved[0], 1)
             os.dup2(self._saved[1], 2)
             for fd in (*self._saved, self._null):
@@ -226,26 +231,26 @@ def yaw_config(args):
 
 
 def xr_options(args):
-    return dict(
-        heading=args.xr_heading,
-        hand=args.xr_hand,
-        trim=args.xr_trim,
-        yaw_sign=args.xr_yaw_sign,
-        debug=bool(args.log),
-        deadband=args.xr_deadband,
-        smooth=args.xr_smooth,
-        touch=args.xr_touch == "on",
-        output=args.xr_output,
-        speed=args.xr_speed,
-        gesture=args.xr_gesture == "on",
-    )
+    return {
+        "heading": args.xr_heading,
+        "hand": args.xr_hand,
+        "trim": args.xr_trim,
+        "yaw_sign": args.xr_yaw_sign,
+        "debug": bool(args.log),
+        "deadband": args.xr_deadband,
+        "smooth": args.xr_smooth,
+        "touch": args.xr_touch == "on",
+        "output": args.xr_output,
+        "speed": args.xr_speed,
+        "gesture": args.xr_gesture == "on",
+    }
 
 
 class Bridge:
     def __init__(self, args, sdk=None, say=print):
         self.args = apply_backend_defaults(args)
         self.sdk = sdk
-        self.pad = None
+        self.pad: Any = None
         self.say = say
         self.mapper = StickMapper(stick_config(self.args))  # ValueError if vmax <= deadzone
         self.yaw = YawMapper(yaw_config(self.args))
@@ -277,7 +282,7 @@ class Bridge:
             )
         self.pad = self._create_pad()
         if a.log:
-            self._log = open(a.log, "w", encoding="utf-8")
+            self._log = open(a.log, "w", encoding="utf-8")  # noqa: SIM115 (closed in close())
             self._log.write(
                 "t;connected;vx;vz;yaw;motion;lground;rground;lstatic;rstatic;standing;stop;sx;sy;turn;tick\n"
             )
@@ -494,7 +499,7 @@ class Worker(threading.Thread):
         except (BridgeError, ValueError) as e:
             failed = True
             self.say(_("ERROR: {e}").format(e=e))
-        except Exception as e:  # keep the app alive and show what happened
+        except Exception as e:  # noqa: BLE001 (keep the app alive and show what happened)
             failed = True
             self.say(_("ERROR: {e}").format(e=f"{type(e).__name__}: {e}"))
         finally:

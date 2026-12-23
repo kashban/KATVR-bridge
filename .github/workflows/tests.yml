@@ -1,35 +1,179 @@
 name: tests
 
+# Every push to main and every pull request. All jobs are required for a merge into main (branch protection knows
+# them by their names: rename a job here and there together).
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.10"
+          python-version: '3.10'
           architecture: x64
-
-      - name: Install dev tools
-        run: python -m pip install -r requirements-dev.txt
-
-      - name: Lint and format (ruff)
-        run: |
-          ruff check .
-          ruff format --check .
-
-      - name: Format (clang-format)
-        working-directory: openxr-layer
-        run: clang-format --dry-run --Werror src/layer.cpp src/kat_shm.h tests/test_layer.cpp
-
       - name: Python tests
         run: python -m unittest discover -s tests -t . -v
-
       - name: OpenXR layer tests
         shell: cmd
         run: openxr-layer\build.bat test
+
+  coverage:
+    name: Coverage gate (95 % of the lines)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install the tools
+        run: python -m pip install -r requirements-dev.txt
+      - name: Python tests under coverage, warnings are errors
+        run: python -W error -m coverage run -m unittest discover -s tests -t .
+      - name: Gate
+        run: python -m coverage report --include="katbridge/*,tools/ci/guard.py" --show-missing --fail-under=95
+
+  security:
+    name: Security checks (analyser, BinSkim, bandit, PSScriptAnalyzer)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install the tools
+        run: python -m pip install -r requirements-dev.txt
+      - name: Visual Studio's x64 compiler
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - name: The compiler's analyser (a report - kept below, no gate)
+        shell: cmd
+        run: tools\security\analyze.bat
+      - name: BinSkim on the layer DLL (pinned, checksum-verified) - fails on an error
+        shell: pwsh
+        run: |
+          $env:BINSKIM = & tools\security\get_binskim.ps1
+          cmd /c tools\security\binskim.bat
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: bandit on the Python code - fails on medium or high
+        run: python -m bandit -q -ll -r bridge.py gui.py probe.py katbridge tools tests
+      - name: PSScriptAnalyzer on the PowerShell scripts - fails on a finding
+        shell: pwsh
+        run: |
+          $found = @(Invoke-ScriptAnalyzer -Path . -Recurse -Severity Error, Warning -Settings PSScriptAnalyzerSettings.psd1)
+          $found | Format-Table -AutoSize -Wrap ScriptName, Line, Severity, RuleName, Message
+          if ($found.Count) { exit 1 }
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-logs
+          path: |
+            openxr-layer/build/analyze/*.log
+            openxr-layer/build/analyze/*.sarif
+          retention-days: 14
+
+  cppcheck:
+    name: cppcheck on the layer's C++
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cppcheck (the distribution's package)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
+      - name: Check (fails on a finding of the severity "error")
+        run: |
+          cppcheck --platform=win64 --quiet --inline-suppr --suppress=missingIncludeSystem -D_WIN32 -D_WIN64 -D_MSC_VER=1940 -D_M_X64 \
+            "--template={file}:{line}: [{severity}/{id}] {message}" --enable=warning,portability,performance \
+            --std=c++17 --language=c++ -Iopenxr-layer/include openxr-layer/src/layer.cpp openxr-layer/tests/test_layer.cpp 2> cppcheck.log
+          cat cppcheck.log
+          if grep -qF '[error/' cppcheck.log; then exit 1; fi
+
+  lint:
+    name: Style (ruff, mypy, clang-format, translations)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install the tools
+        run: python -m pip install -q -r requirements-dev.txt
+      - name: Format (ruff format)
+        run: ruff format --check .
+      - name: Lint (ruff check)
+        run: ruff check .
+      - name: Types (mypy)
+        run: mypy
+      - name: Format of the C++ (clang-format)
+        working-directory: openxr-layer
+        run: clang-format --dry-run --Werror src/layer.cpp src/kat_shm.h tests/test_layer.cpp
+      - name: Every message has its translation
+        run: python tools/check_i18n.py
+
+  guards:
+    name: Guards (foreign files, private data, secrets, dependencies)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the whole history: the guard and gitleaks read all of it
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: No KAT SDK, no builds, no logs, no private data - now and in history
+        run: python tools/ci/guard.py --history
+      - name: Install gitleaks (pinned, checksum-verified)
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -fsSL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin" && tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP/bin" gitleaks && rm gitleaks.tar.gz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: No secrets in the code or its history (gitleaks)
+        run: gitleaks git --redact --no-banner .
+      - name: No known vulnerabilities in the libraries (pip-audit)
+        # --disable-pip: pip would run vgamepad's setup.py, which starts the ViGEmBus installer on Windows
+        run: |
+          python -m pip install -q -r requirements-dev.txt
+          pip-audit --disable-pip --no-deps -r requirements.txt
+
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Semgrep
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q semgrep==1.185.0
+      - name: Scan (fails on findings)
+        run: '"$RUNNER_TEMP/venv/bin/semgrep" scan --error --metrics=off --config p/python --config p/security-audit --config p/github-actions .'

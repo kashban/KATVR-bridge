@@ -54,12 +54,12 @@ def main():
             if args.raw and not raw_done:
                 print("RAW:", s.raw.hex())
                 raw_done = True
-            vx, vy, vz = s.speed
+            vx, _vy, vz = s.speed
             extra = ""
             if s.extra is not None:
-                e = s.extra
+                x = s.extra
                 extra = (
-                    f" motion={s.motion:<12} Lground={e.isLeftGround} Rground={e.isRightGround}"
+                    f" motion={s.motion:<12} Lground={x.isLeftGround} Rground={x.isRightGround}"
                     f" bat(H/L/R)={s.battery[0]:.2f}/{s.battery[1]:.2f}/{s.battery[2]:.2f}"
                 )
             print(

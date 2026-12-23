@@ -4,12 +4,39 @@ target-version = "py39"
 extend-exclude = ["lib", "openxr-layer/include"]
 
 [tool.ruff.lint]
-# pycodestyle, pyflakes, import order, bugbear, pyupgrade
-select = ["E", "W", "F", "I", "B", "UP"]
+select = [
+    "E", "W",  # pycodestyle
+    "F",       # pyflakes
+    "I",       # import order
+    "N",       # names (PEP 8)
+    "B",       # bugbear: likely bugs
+    "UP",      # newer Python idioms
+    "SIM",     # simpler forms
+    "C4",      # comprehensions
+    "PIE", "RUF", "BLE", "FURB",
+    "S",       # bandit's rules
+]
 ignore = [
     "B008",  # function calls in defaults (argparse helpers)
     "E501",  # line length is the formatter's job; long message strings stay unsplit
+    "S101",  # assert: struct sizes are checked with it
+    "S603",  # subprocess with an argument list (never a shell) is what the tools are for
+    "S607",  # git and the compilers are found by their names
+    "SIM108",  # a nested conditional expression is no simpler form
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# the tests keep to the basic rules: fakes copy foreign names, asserts are what they are for
+"tests/*" = ["N", "SIM", "C4", "PIE", "RUF", "BLE", "FURB", "S"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["katbridge", "bridge", "gui", "tools", "tests"]
+
+[tool.mypy]
+files = ["bridge.py", "gui.py", "probe.py", "katbridge", "tools"]
+python_version = "3.10"
+platform = "win32"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true

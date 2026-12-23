@@ -13,7 +13,7 @@ import time
 try:
     import msvcrt  # Windows only: key R = recenter direction
 except ImportError:
-    msvcrt = None
+    msvcrt = None  # type: ignore[assignment]
 
 from katbridge.i18n import _
 from katbridge.mapping import StickConfig
@@ -116,26 +116,26 @@ def build_parser():
     )
     ap.add_argument("--vjoy-invert-x", action="store_true", help=_("Invert X (sideways)"))
     ap.add_argument("--rate", type=float, default=100.0, help=_("Poll rate in Hz"))
-    D = StickConfig()
+    stick = StickConfig()
     # Defaults per backend: Star Citizen as before, VR (openxr) more direct, see VR_STICK_DEFAULTS
     ap.add_argument(
         "--vmax",
         type=float,
         default=None,
-        help=_("Speed (m/s) for full stick deflection (default {d}, openxr 3.0)").format(d=D.vmax),
+        help=_("Speed (m/s) for full stick deflection (default {d}, openxr 3.0)").format(d=stick.vmax),
     )
     ap.add_argument(
         "--deadzone",
         type=float,
         default=None,
-        help=_("Dead zone in m/s (default {d}, openxr 0.2)").format(d=D.deadzone),
+        help=_("Dead zone in m/s (default {d}, openxr 0.2)").format(d=stick.deadzone),
     )
     ap.add_argument(
         "--expo",
         type=float,
         default=None,
         help=_("Curve, 1 = linear, <1 = more deflection when walking slowly (default {d}, openxr 0.6)").format(
-            d=D.expo
+            d=stick.expo
         ),
     )
     ap.add_argument(
@@ -147,25 +147,31 @@ def build_parser():
             "stair-shaped; smaller = more direct, larger = calmer"
         ),
     )
-    ap.add_argument("--strafe-gain", type=float, default=D.lateral_gain, help=_("Gain for sideways movement (0 = off)"))
+    ap.add_argument(
+        "--strafe-gain", type=float, default=stick.lateral_gain, help=_("Gain for sideways movement (0 = off)")
+    )
     ap.add_argument(
         "--strafe-ratio",
         type=float,
-        default=D.lateral_ratio,
+        default=stick.lateral_ratio,
         help=_("Sideways values only count if |x| >= ratio*|z| (suppresses spikes while walking; 0 = off)"),
     )
     ap.add_argument(
         "--strafe-deadzone",
         type=float,
-        default=D.lateral_deadzone,
+        default=stick.lateral_deadzone,
         help=_("Sideways values below this (m/s) are ignored"),
     )
     ap.add_argument(
         "--sprint", choices=sorted(SPRINT_BUTTONS), default="left_thumb", help=_("Button held while walking fast")
     )
-    ap.add_argument("--sprint-on", type=float, default=D.sprint_on, help=_("Sprint starts above this stick deflection"))
-    ap.add_argument("--sprint-off", type=float, default=D.sprint_off, help=_("Sprint ends below this stick deflection"))
-    YD = YawConfig()
+    ap.add_argument(
+        "--sprint-on", type=float, default=stick.sprint_on, help=_("Sprint starts above this stick deflection")
+    )
+    ap.add_argument(
+        "--sprint-off", type=float, default=stick.sprint_off, help=_("Sprint ends below this stick deflection")
+    )
+    yaw_defaults = YawConfig()
     ap.add_argument(
         "--heading",
         choices=["on", "off"],
@@ -179,18 +185,20 @@ def build_parser():
     ap.add_argument(
         "--yaw",
         choices=["rate", "offset", "off"],
-        default=YD.mode,
+        default=yaw_defaults.mode,
         help=_(
             "Body turn -> rotation axis (vJoy: Rx, ViGEm: right stick X). rate = turn speed, "
             "offset = deviation from the start direction, off = disabled"
         ),
     )
-    ap.add_argument("--yaw-gain", type=float, default=YD.gain, help=_("Gain for the rotation axis"))
-    ap.add_argument("--yaw-rate-max", type=float, default=YD.rate_max, help=_("Degrees/s for full deflection (rate)"))
+    ap.add_argument("--yaw-gain", type=float, default=yaw_defaults.gain, help=_("Gain for the rotation axis"))
+    ap.add_argument(
+        "--yaw-rate-max", type=float, default=yaw_defaults.rate_max, help=_("Degrees/s for full deflection (rate)")
+    )
     ap.add_argument(
         "--yaw-deadzone",
         type=float,
-        default=YD.rate_deadzone,
+        default=yaw_defaults.rate_deadzone,
         help=_("Degrees/s below which there is no rotation (rate)"),
     )
     ap.add_argument("--yaw-invert", action="store_true", help=_("Invert the rotation direction"))
@@ -202,7 +210,7 @@ def build_parser():
     )
     ap.add_argument("--stop-hold", type=float, default=0.12, help=_("Seconds of standing before movement goes to 0"))
     ap.add_argument(
-        "--release", type=float, default=D.release_tau, help=_("Time constant (s) when releasing / standing")
+        "--release", type=float, default=stick.release_tau, help=_("Time constant (s) when releasing / standing")
     )
     ap.add_argument(
         "--show-sdk-messages", action="store_true", help=_("Do not hide the KAT DLL's console messages at startup")
