@@ -6,14 +6,15 @@ Settings take effect immediately while the bridge runs (a few, like the backend,
 to the selected profile. The command line (bridge.py) keeps working as before.
 """
 
+import math
 import queue
 import tkinter as tk
 from functools import partial
-from tkinter import font, messagebox, simpledialog, ttk
+from tkinter import messagebox, simpledialog, ttk
 from typing import Any
 
 import bridge
-from katbridge import config, stats
+from katbridge import config, stats, theme
 from katbridge.i18n import _
 from katbridge.runner import SPRINT_BUTTONS, Worker, apply_backend_defaults, stick_defaults
 
@@ -123,6 +124,8 @@ BACKENDS = [
     ("openxr", _("VR controllers (OpenXR layer)")),
 ]
 STATES = {"starting": _("starting ..."), "running": _("running"), "stopped": _("stopped"), "error": _("error")}
+STATE_COLORS = {"running": theme.WALK, "starting": theme.YELLOW, "error": theme.STOP}
+POLL_MS = 50
 
 
 def _set_rounded(var, step, value):
@@ -143,6 +146,7 @@ class App:
         self._loading = False
         self._apply_job = None
         root.title("KAT Bridge")
+        self.theme = theme.Theme(root)
         root.protocol("WM_DELETE_WINDOW", self.quit)
         self._build()
         self.load_profile(self.data["profile"])
@@ -153,75 +157,119 @@ class App:
     # ---- layout ----
 
     def _build(self):
-        r = self.root
-        top = ttk.Frame(r, padding=8)
-        top.pack(fill="x")
-        self.start_btn = ttk.Button(top, text=_("Start"), width=12, command=self.toggle)
-        self.start_btn.pack(side="left")
-        self.state_lbl = ttk.Label(top, text=STATES["stopped"], width=14)
-        self.state_lbl.pack(side="left", padx=8)
-        ttk.Label(top, text=_("Output:")).pack(side="left")
-        self.vars["backend"] = tk.StringVar()
-        self.vars["backend"].trace_add("write", lambda *_a: self.changed())
-        self.backend_box = self._choice(top, "backend", BACKENDS, width=30)
-        self.backend_box.pack(side="left", padx=4)
-        self._backend_shown: Any = None
-
-        prof = ttk.Frame(r, padding=(8, 0))
-        prof.pack(fill="x")
-        ttk.Label(prof, text=_("Profile:")).pack(side="left")
-        self.profile_var = tk.StringVar()
-        self.profile_box = ttk.Combobox(prof, textvariable=self.profile_var, state="readonly", width=24)
-        self.profile_box.bind("<<ComboboxSelected>>", lambda e: self.load_profile(self.profile_var.get()))
-        self.profile_box.pack(side="left", padx=4)
-        ttk.Button(prof, text=_("New ..."), command=self.new_profile).pack(side="left")
-        ttk.Button(prof, text=_("Delete"), command=self.delete_profile).pack(side="left", padx=4)
-        ttk.Button(prof, text=_("Reset to defaults"), command=self.reset_profile).pack(side="left")
-        self.autostart_var = tk.BooleanVar(value=self.data["autostart"])
-        ttk.Checkbutton(
-            prof,
-            text=_("Start the bridge when the app opens"),
-            variable=self.autostart_var,
-            command=self._save_autostart,
-        ).pack(side="left", padx=12)
-
-        body = ttk.Frame(r, padding=8)
+        r, px = self.root, self.theme.px
+        self._build_header(r)
+        self._build_setup(r)
+        body = ttk.Frame(r, padding=(px(16), px(12)))
         body.pack(fill="both", expand=True)
-        live = ttk.LabelFrame(body, text=_("Live"), padding=8)
-        live.pack(side="left", fill="y")
-        self.canvas = tk.Canvas(live, width=180, height=180, highlightthickness=0)
-        self.canvas.pack()
-        self.canvas.create_oval(10, 10, 170, 170, outline="#888")
-        self.canvas.create_line(90, 10, 90, 170, fill="#ccc")
-        self.canvas.create_line(10, 90, 170, 90, fill="#ccc")
-        self.dot = self.canvas.create_oval(84, 84, 96, 96, fill="#2a7", outline="")
-        self.live_lbl = ttk.Label(live, text="", justify="left", width=38)
-        self.live_lbl.pack(pady=6)
-        ttk.Button(live, text=_("Recenter direction"), command=self.recenter).pack(fill="x")
-        ttk.Label(live, text=_("This session")).pack(anchor="w", pady=(10, 0))
-        self.session_lbl = ttk.Label(live, text="", justify="left", width=38)
-        self.session_lbl.pack()
+        self._build_live(body)
 
         nb = ttk.Notebook(body)
-        nb.pack(side="left", fill="both", expand=True, padx=(8, 0))
+        nb.pack(side="left", fill="both", expand=True, padx=(px(12), 0))
         pages = {}
-        for key, title in TABS:
-            pages[key] = ttk.Frame(nb, padding=8)
+        for key, title in [*TABS, ("stats", _("Statistics"))]:
+            pages[key] = ttk.Frame(nb, padding=px(14), style="Panel.TFrame")
             pages[key].columnconfigure(1, weight=1)
             nb.add(pages[key], text=title)
         rows = {key: 0 for key, _title in TABS}
         for tab, dest, kind, label, opt in fields():
             self._field(pages[tab], rows[tab], dest, kind, label, opt)
             rows[tab] += 1
-        page = ttk.Frame(nb, padding=8)
-        nb.add(page, text=_("Statistics"))
-        self._build_stats(page)
+        self.autostart_var = tk.BooleanVar(value=self.data["autostart"])
+        ttk.Checkbutton(
+            pages["more"],
+            text=_("Start the bridge when the app opens"),
+            variable=self.autostart_var,
+            command=self._save_autostart,
+            style="Panel.TCheckbutton",
+        ).grid(row=rows["more"], column=0, columnspan=3, sticky="w", pady=3)
+        self._build_stats(pages["stats"])
         nb.bind("<<NotebookTabChanged>>", lambda _e: self.show_totals())
 
-        logf = ttk.LabelFrame(r, text=_("Messages"), padding=4)
-        logf.pack(fill="both", padx=8, pady=(0, 8))
-        self.log = tk.Text(logf, height=6, state="disabled", wrap="word")
-        self.log.pack(fill="both", expand=True)
+        self.log = tk.Text(
+            r,
+            height=4,
+            state="disabled",
+            wrap="word",
+            font=self.theme.text,
+            background=theme.FIELD,
+            foreground=theme.GREY,
+            borderwidth=0,
+            highlightthickness=0,
+            padx=px(12),
+            pady=px(8),
+        )
+        self.log.pack(fill="x", padx=px(16), pady=(0, px(16)))
+
+    def _build_header(self, r):
+        px = self.theme.px
+        top = ttk.Frame(r, padding=(px(16), px(14), px(16), px(12)))
+        top.pack(fill="x")
+        logo = self.theme.logo(56)
+        if logo:
+            ttk.Label(top, image=logo).pack(side="left", padx=(0, px(14)))
+        name = ttk.Frame(top)
+        name.pack(side="left")
+        ttk.Label(name, text="KAT Bridge", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(name, text=_("Your steps in any game"), style="Claim.TLabel").pack(anchor="w")
+        self.start_btn = ttk.Button(top, text=_("Start"), width=9, style="Go.TButton", command=self.toggle)
+        self.start_btn.pack(side="right")
+        self.state_lbl = ttk.Label(top, text=STATES["stopped"], style="State.TLabel")
+        self.state_lbl.pack(side="right", padx=px(16))
+        self.lane = theme.Lane(r, self.theme)
+        self.lane.pack(fill="x")
+
+    def _build_setup(self, r):
+        px = self.theme.px
+        bar = ttk.Frame(r, padding=(px(16), px(14), px(16), 0))
+        bar.pack(fill="x")
+        ttk.Label(bar, text=_("Profile"), style="Grey.TLabel").pack(side="left")
+        self.profile_var = tk.StringVar()
+        self.profile_box = ttk.Combobox(bar, textvariable=self.profile_var, state="readonly", width=18)
+        self.profile_box.bind("<<ComboboxSelected>>", lambda e: self.load_profile(self.profile_var.get()))
+        self.profile_box.pack(side="left", padx=px(8))
+        ttk.Button(bar, text=_("New ..."), command=self.new_profile).pack(side="left")
+        ttk.Button(bar, text=_("Delete"), command=self.delete_profile).pack(side="left", padx=px(6))
+        ttk.Button(bar, text=_("Reset to defaults"), command=self.reset_profile).pack(side="left")
+        self.vars["backend"] = tk.StringVar()
+        self.vars["backend"].trace_add("write", lambda *_a: self.changed())
+        self.backend_box = self._choice(bar, "backend", BACKENDS, width=30)
+        self.backend_box.pack(side="right")
+        ttk.Label(bar, text=_("Output"), style="Grey.TLabel").pack(side="right", padx=px(8))
+        self._backend_shown: Any = None
+
+    def _build_live(self, body):
+        px = self.theme.px
+        live = ttk.Frame(body, padding=px(14), style="Panel.TFrame")
+        live.pack(side="left", fill="y")
+        size, self.reach = px(170), px(70)
+        self.canvas = tk.Canvas(live, width=size, height=size, highlightthickness=0, background=theme.PANEL)
+        self.canvas.pack()
+        self.centre = size / 2
+        self.canvas.create_image(self.centre, self.centre, image=self.theme.image("dial", theme.dial(size)))
+        self.dots = {
+            True: self.theme.image("dot_on", theme.disc(px(18), theme.YELLOW)),
+            False: self.theme.image("dot_off", theme.disc(px(18), theme.LINE)),
+        }
+        self.dot = self.canvas.create_image(self.centre, self.centre, image=self.dots[False])
+        self.live_lbl = ttk.Label(live, justify="left", width=40, style="PanelGrey.TLabel")
+        self.live_lbl.pack(pady=px(10))
+        ttk.Button(live, text=_("Recenter direction"), command=self.recenter).pack(fill="x")
+
+        ttk.Label(live, text=_("This session"), style="PanelHead.TLabel").pack(anchor="w", pady=(px(16), px(4)))
+        grid = ttk.Frame(live, style="Panel.TFrame")
+        grid.pack(fill="x")
+        self.session_lbls = {}
+        for i, (key, label) in enumerate(
+            [("steps", _("Steps")), ("distance", _("Distance")), ("time", _("Walking time")), ("kcal", _("kcal"))]
+        ):
+            row, column = 2 * (i // 2), i % 2
+            grid.columnconfigure(column, weight=1, uniform="tile")
+            self.session_lbls[key] = ttk.Label(grid, text="0", style="Number.TLabel")
+            self.session_lbls[key].grid(row=row, column=column, sticky="w")
+            ttk.Label(grid, text=label, style="PanelGrey.TLabel").grid(
+                row=row + 1, column=column, sticky="w", pady=(0, px(6))
+            )
 
     def _build_stats(self, page):
         """Weight and distance factor apply to all profiles, so they are not among the profile's fields."""
@@ -233,8 +281,9 @@ class App:
                 ("distance_scale", _("Distance factor (KAT Gateway's distance / this distance)"), 0.1, 3.0, 0.01),
             ]
         ):
+            page.rowconfigure(row, pad=self.theme.px(6))
             var = self.person_vars[key] = tk.DoubleVar(value=self.data[key])
-            ttk.Label(page, text=label).grid(row=row, column=0, sticky="w", pady=2, padx=(0, 8))
+            ttk.Label(page, text=label, style="Panel.TLabel").grid(row=row, column=0, sticky="w", pady=3, padx=(0, 8))
             ttk.Spinbox(page, from_=lo, to=hi, increment=step, textvariable=var, width=7).grid(
                 row=row, column=1, sticky="e"
             )
@@ -247,14 +296,11 @@ class App:
             ("distance", _("Distance"), 80),
             ("kcal", _("kcal"), 60),
         ]
-        # the row height does not follow the font by itself: rows are cut off on high-DPI screens
-        line = font.nametofont("TkDefaultFont").metrics("linespace")
-        ttk.Style(self.root).configure("Treeview", rowheight=line + 6)
         self.totals = ttk.Treeview(page, columns=[c for c, _t, _w in columns], show="headings", height=8)
         for key, title, width in columns:
-            self.totals.heading(key, text=title)
+            self.totals.heading(key, text=title, anchor="w" if key == "name" else "e")
             self.totals.column(key, width=width, anchor="w" if key == "name" else "e")
-        self.totals.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
+        self.totals.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(12, 0))
         page.rowconfigure(2, weight=1)
 
     def _choice(self, parent, dest, options, width=28):
@@ -274,11 +320,14 @@ class App:
 
     def _field(self, page, row, dest, kind, label, opt):
         var: Any
+        page.rowconfigure(row, pad=self.theme.px(6))
         if kind in ("flag", "onoff"):
             var = tk.BooleanVar()
-            ttk.Checkbutton(page, text=label, variable=var).grid(row=row, column=0, columnspan=3, sticky="w", pady=2)
+            ttk.Checkbutton(page, text=label, variable=var, style="Panel.TCheckbutton").grid(
+                row=row, column=0, columnspan=3, sticky="w", pady=3
+            )
         else:
-            ttk.Label(page, text=label).grid(row=row, column=0, sticky="w", pady=2, padx=(0, 8))
+            ttk.Label(page, text=label, style="Panel.TLabel").grid(row=row, column=0, sticky="w", pady=3, padx=(0, 8))
             if kind == "float":
                 lo, hi, step = opt
                 var = tk.DoubleVar()
@@ -287,8 +336,9 @@ class App:
                     from_=lo,
                     to=hi,
                     variable=var,
+                    style="Panel.Horizontal.TScale",
                     command=partial(_set_rounded, var, step),
-                ).grid(row=row, column=1, sticky="ew")
+                ).grid(row=row, column=1, sticky="ew", padx=(0, 10))
                 ttk.Spinbox(page, from_=lo, to=hi, increment=step, textvariable=var, width=7).grid(row=row, column=2)
             elif kind == "int":
                 var = tk.IntVar()
@@ -476,16 +526,14 @@ class App:
 
     def _show_session(self):
         r = self.worker.session.record()
-        self.session_lbl.configure(
-            text="\n".join(
-                [
-                    _("Steps: {n}").format(n=r["steps"]),
-                    _("Distance: {distance}").format(distance=stats.fmt_distance(r["distance_m"])),
-                    _("Walking time: {time}").format(time=stats.fmt_time(r["walk_s"])),
-                    _("Energy: about {kcal:.0f} kcal").format(kcal=r["kcal"]),
-                ]
-            )
-        )
+        shown = {
+            "steps": r["steps"],
+            "distance": stats.fmt_distance(r["distance_m"]),
+            "time": stats.fmt_time(r["walk_s"]),
+            "kcal": f"{r['kcal']:.0f}",
+        }
+        for key, value in shown.items():
+            self.session_lbls[key].configure(text=value)
 
     # ---- bridge ----
 
@@ -522,15 +570,20 @@ class App:
             self.log.configure(state="disabled")
         alive = self.worker is not None and self.worker.is_alive()
         state = self.worker.state if self.worker else "stopped"
-        self.state_lbl.configure(text=STATES.get(state, state))
-        self.start_btn.configure(text=_("Stop") if alive else _("Start"))
+        self.state_lbl.configure(text=STATES.get(state, state), foreground=STATE_COLORS.get(state, theme.GREY))
+        self.start_btn.configure(
+            text=_("Stop") if alive else _("Start"), style="Halt.Go.TButton" if alive else "Go.TButton"
+        )
         st = self.worker.status if alive else None
         if self.worker:
             self._show_session()
+        moving = st is not None and st.connected
+        speed = math.hypot(st.vx, st.vz) if st is not None and moving and not st.stop else 0.0
+        self.lane.advance(speed * POLL_MS / 1000, moving)
+        x, y = (st.x, st.y) if st is not None else (0.0, 0.0)
+        self.canvas.coords(self.dot, self.centre + x * self.reach, self.centre - y * self.reach)
+        self.canvas.itemconfigure(self.dot, image=self.dots[moving])
         if st is not None:
-            r = 80
-            cx, cy = 90 + st.x * r, 90 - st.y * r
-            self.canvas.coords(self.dot, cx - 6, cy - 6, cx + 6, cy + 6)
             yes, no = _("yes"), _("no")
             self.live_lbl.configure(
                 text="\n".join(
@@ -550,9 +603,8 @@ class App:
                 )
             )
         else:
-            self.canvas.coords(self.dot, 84, 84, 96, 96)
-            self.live_lbl.configure(text=_("Press Start to run the bridge."))
-        self.root.after(50, self._poll)
+            self.live_lbl.configure(text=_("Press Start to run the bridge.") + "\n" * 4)  # as high as the live view
+        self.root.after(POLL_MS, self._poll)
 
     def quit(self):
         if self.worker and self.worker.is_alive():
@@ -569,6 +621,7 @@ def main():
         import ctypes
 
         ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sharp text on high-DPI screens
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("kashban.KatBridge")  # own taskbar icon
     except (AttributeError, OSError):
         pass
     root = tk.Tk()

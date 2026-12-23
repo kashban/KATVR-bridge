@@ -1,3 +1,5 @@
+![KAT Bridge: Your steps in any game](assets/banner.png)
+
 # KAT Bridge
 
 Use a **KAT Walk C2 / C2+ / C2+ Enhanced** treadmill in games that KAT Gateway does not support. The bridge reads
@@ -42,8 +44,10 @@ python bridge.py             # 3. virtual Xbox pad
 ```
 pythonw gui.py
 ```
+![The desktop app with the Statistics tab](assets/app.png)
+
 A window instead of command line options: choose the output, press **Start**, and watch the live stick, speed and body
-angle. All options below are on the tabs (Walking, VR, Turning, vJoy, Advanced). Changes take effect immediately while
+angle; the road marking under the title moves with your walking speed. All options below are on the tabs (Walking, VR, Turning, vJoy, Advanced). Changes take effect immediately while
 the bridge runs; changing the output, the sprint button or a device restarts the bridge by itself. Settings are saved in
 named profiles (for example one per game) in `%APPDATA%\KatBridge\config.json`; "Start the bridge when the app opens"
 makes it a one-click start. With Virtual Desktop you can use the app from inside VR through VD's desktop view.
@@ -196,6 +200,9 @@ the repository and reports every change the tests do not notice.
 python tools/mutate.py python                 # a few minutes
 python tools/mutate.py cpp                    # rebuilds the layer per mutant, about an hour
 ```
+The logo files in `assets/` are drawn by `tools/make_brand.py` (needs Pillow); the app's colors and fonts are in
+`katbridge/theme.py`.
+
 Style and types are enforced with ruff and mypy (settings in `pyproject.toml`) and clang-format
 (`openxr-layer/.clang-format`). GitHub Actions runs them on every pull request, together with all tests, a coverage gate
 (95 %) and security checks: cppcheck, the MSVC analyser, BinSkim, bandit, PSScriptAnalyzer, Semgrep, gitleaks, pip-audit

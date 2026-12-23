@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import bridge
-from katbridge import config, runner
+from katbridge import config, runner, theme
 
 
 def walk(connected=True, vx=0.0, vz=0.0, yaw=0.0, motion=4, lstatic=0, rstatic=0, name="KATWalkC2"):
@@ -496,12 +496,15 @@ class GuiTest(unittest.TestCase):
             a._poll()
             self.assertIn("recentered", a.log.get("1.0", "end"))
             self.assertIn("KATWalkC2", a.live_lbl.cget("text"))
-            self.assertEqual(a.canvas.coords(a.dot), [104.0, 44.0, 116.0, 56.0])
+            self.assertEqual(a.canvas.coords(a.dot), [a.centre + 0.25 * a.reach, a.centre - 0.5 * a.reach])
+            self.assertEqual(a.lane.color, theme.YELLOW)
+            self.assertGreater(a.lane.offset, 0.0)  # moves with the walking speed
             self.assertEqual(a.start_btn.cget("text"), self.gui._("Stop"))
             a.toggle()
             a._poll()
             self.assertEqual(a.start_btn.cget("text"), self.gui._("Start"))
-            self.assertEqual(a.canvas.coords(a.dot), [84.0, 84.0, 96.0, 96.0])
+            self.assertEqual(a.canvas.coords(a.dot), [a.centre, a.centre])
+            self.assertEqual(a.lane.color, theme.LINE)
         finally:
             self.gui.Worker = orig
 

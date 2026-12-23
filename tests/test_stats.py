@@ -265,7 +265,7 @@ class GuiStatsTest(TempDirTest):
         feed(w.session, *[state(vz=4.0)] * 20)
         self.assertEqual([(r[0], r[1], r[4]) for r in self.rows()], [("Default", "1", "8 m"), ("Demo401", "1", "4 m")])
         self.app._poll()
-        self.assertIn("8 m", self.app.session_lbl.cget("text"))
+        self.assertEqual(self.app.session_lbls["distance"].cget("text"), "8 m")
 
     def test_weight_and_scale(self):
         a, w = self.app, self.run_fake_worker()
