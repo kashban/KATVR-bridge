@@ -8,7 +8,9 @@ to the selected profile. The command line (bridge.py) keeps working as before.
 
 import queue
 import tkinter as tk
+from functools import partial
 from tkinter import messagebox, simpledialog, ttk
+from typing import Any
 
 import bridge
 from katbridge import config
@@ -123,6 +125,10 @@ BACKENDS = [
 STATES = {"starting": _("starting ..."), "running": _("running"), "stopped": _("stopped"), "error": _("error")}
 
 
+def _set_rounded(var, step, value):
+    var.set(round(round(float(value) / step) * step, 4))
+
+
 class App:
     def __init__(self, root, cfg_path=None):
         self.root = root
@@ -130,9 +136,9 @@ class App:
         self.parser = bridge.build_parser()
         self.defaults_ns = self.parser.parse_args([])
         self.data = config.load(cfg_path)
-        self.worker = None
-        self.messages = queue.Queue()
-        self.vars = {}
+        self.worker: Any = None
+        self.messages: queue.Queue = queue.Queue()
+        self.vars: dict[str, Any] = {}
         self._loading = False
         self._apply_job = None
         root.title("KAT Bridge")
@@ -225,6 +231,7 @@ class App:
         return box
 
     def _field(self, page, row, dest, kind, label, opt):
+        var: Any
         if kind in ("flag", "onoff"):
             var = tk.BooleanVar()
             ttk.Checkbutton(page, text=label, variable=var).grid(row=row, column=0, columnspan=3, sticky="w", pady=2)
@@ -238,7 +245,7 @@ class App:
                     from_=lo,
                     to=hi,
                     variable=var,
-                    command=lambda v, var=var, step=step: var.set(round(round(float(v) / step) * step, 4)),
+                    command=partial(_set_rounded, var, step),
                 ).grid(row=row, column=1, sticky="ew")
                 ttk.Spinbox(page, from_=lo, to=hi, increment=step, textvariable=var, width=7).grid(row=row, column=2)
             elif kind == "int":
@@ -370,7 +377,7 @@ class App:
         ):
             return
         del self.data["profiles"][name]
-        self.load_profile(sorted(self.data["profiles"])[0])
+        self.load_profile(min(self.data["profiles"]))
 
     def reset_profile(self):
         self.data["profiles"][self.data["profile"]] = {}

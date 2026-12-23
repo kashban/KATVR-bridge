@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Any
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -77,12 +78,12 @@ def _skip(node, parents):
 def py_mutants(src):
     """Yields (line, description, mutated source)."""
     tree = ast.parse(src)
-    sites = []
+    sites: list[tuple[Any, list]] = []
 
     def walk(node, parents):
         for child in ast.iter_child_nodes(node):
-            sites.append((child, parents + [node]))
-            walk(child, parents + [node])
+            sites.append((child, [*parents, node]))
+            walk(child, [*parents, node])
 
     walk(tree, [])
 
@@ -100,7 +101,9 @@ def py_mutants(src):
             variants.append(("bool", "and<->or"))
         elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.Not, ast.USub)):
             variants.append(("unary", "drop " + type(node.op).__name__))
-        elif isinstance(node, ast.Constant) and type(node.value) in (int, float) and not isinstance(node.value, bool):
+        elif (
+            isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool)
+        ):
             variants.append(("const", f"{node.value!r}->{node.value + 1!r}"))
             if node.value != 0:
                 variants.append(("const0", f"{node.value!r}->0"))
@@ -260,7 +263,7 @@ def cpp_mutants(src):
             if repl is None:
                 continue
             new = line[: m.start()] + repl + line[m.end() :]
-            yield i + 1, f"{tok} -> {repl}", "\n".join(lines[:i] + [new] + lines[i + 1 :])
+            yield i + 1, f"{tok} -> {repl}", "\n".join([*lines[:i], new, *lines[i + 1 :]])
 
 
 def run_cpp(work, timeout):

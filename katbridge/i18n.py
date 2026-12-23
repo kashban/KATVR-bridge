@@ -235,7 +235,7 @@ def _windows_ui_language():
 
         lcid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
         return locale.windows_locale.get(lcid, "")
-    except Exception:
+    except Exception:  # noqa: BLE001 (only a guess of the language)
         return ""
 
 

@@ -13,14 +13,15 @@ from katbridge.i18n import LANGS  # noqa: E402
 
 
 def used_strings():
-    found = {}
+    found: dict[str, str] = {}
     for base, dirs, files in os.walk(ROOT):
         dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("__pycache__", "openxr-layer")]
         for name in files:
             if not name.endswith(".py"):
                 continue
             path = os.path.join(base, name)
-            tree = ast.parse(open(path, encoding="utf-8").read(), path)
+            with open(path, encoding="utf-8") as f:
+                tree = ast.parse(f.read(), path)
             for node in ast.walk(tree):
                 if (
                     isinstance(node, ast.Call)
@@ -28,6 +29,7 @@ def used_strings():
                     and node.func.id == "_"
                     and node.args
                     and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
                 ):
                     found.setdefault(node.args[0].value, os.path.relpath(path, ROOT))
     return found

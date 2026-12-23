@@ -8,6 +8,7 @@ import ctypes
 import os
 import sys
 from ctypes import POINTER, c_int, c_long, c_ubyte, c_uint
+from typing import Optional
 
 from katbridge.i18n import _
 
@@ -30,21 +31,21 @@ class VJoyError(RuntimeError):
 
 def axis_value(v: float, axis_max: int = 32767, invert: bool = False) -> int:
     """Stick value -1..1 -> vJoy axis value 0..axis_max (0 = minimum, center at axis_max/2)."""
-    v = -1.0 if v < -1.0 else 1.0 if v > 1.0 else v
+    v = -1.0 if v < -1.0 else 1.0 if v > 1.0 else v  # noqa: FURB136 (min/max turn NaN into -1)
     if invert:
         v = -v
-    return int(round((v + 1.0) / 2.0 * axis_max))
+    return round((v + 1.0) / 2.0 * axis_max)
 
 
-def find_dll(explicit: str = None) -> str:
-    for p in [explicit, os.environ.get("VJOY_DLL")] + DLL_CANDIDATES:
+def find_dll(explicit: Optional[str] = None) -> str:
+    for p in [explicit, os.environ.get("VJOY_DLL"), *DLL_CANDIDATES]:
         if p and os.path.isfile(p):
             return p
     raise VJoyError(_("vJoyInterface.dll not found. Install vJoy or pass --vjoy-dll / VJOY_DLL."))
 
 
 class VJoyDevice:
-    def __init__(self, device_id: int = 1, dll_path: str = None, turn_axis: bool = False):
+    def __init__(self, device_id: int = 1, dll_path: Optional[str] = None, turn_axis: bool = False):
         if sys.platform != "win32":
             raise VJoyError(_("vJoy only runs on Windows."))
         path = find_dll(dll_path)

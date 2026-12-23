@@ -2,10 +2,11 @@
 
 import math
 from dataclasses import dataclass
+from typing import Optional
 
 
 def clamp(v, lo, hi):
-    return lo if v < lo else hi if v > hi else v
+    return lo if v < lo else hi if v > hi else v  # noqa: FURB136 (min/max turn NaN into lo)
 
 
 def wrap_deg(d: float) -> float:
@@ -36,8 +37,8 @@ class YawMapper:
         self.reset()
 
     def reset(self):
-        self._prev = None
-        self._ref = None
+        self._prev: Optional[float] = None
+        self._ref: Optional[float] = None
         self._rate = 0.0
         self._out = 0.0
 
@@ -48,7 +49,7 @@ class YawMapper:
         c = self.cfg
         if c.mode == "off":
             return 0.0
-        if self._prev is None:
+        if self._prev is None or self._ref is None:
             self._prev = yaw
             self._ref = yaw
             return 0.0
@@ -117,7 +118,7 @@ class HeadingComp:
 
     def __init__(self, invert: bool = False):
         self.invert = invert
-        self.ref = None
+        self.ref: Optional[float] = None
         self.rel = 0.0
 
     def reset(self):

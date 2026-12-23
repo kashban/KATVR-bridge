@@ -181,11 +181,13 @@ the repository and reports every change the tests do not notice.
 python tools/mutate.py python                 # a few minutes
 python tools/mutate.py cpp                    # rebuilds the layer per mutant, about an hour
 ```
-Style is enforced with ruff (Python, settings in `pyproject.toml`) and clang-format (C++, `openxr-layer/.clang-format`).
-GitHub Actions runs both plus all tests on every push and pull request.
+Style and types are enforced with ruff and mypy (settings in `pyproject.toml`) and clang-format
+(`openxr-layer/.clang-format`). GitHub Actions runs them on every pull request, together with all tests, a coverage gate
+(95 %) and security checks: cppcheck, the MSVC analyser, BinSkim, bandit, PSScriptAnalyzer, Semgrep, gitleaks, pip-audit
+and `tools/ci/guard.py` (no SDK files, logs or private data in the repository). `main` only takes pull requests.
 ```
 pip install -r requirements-dev.txt
-ruff check . && ruff format .
+ruff check . && ruff format . && mypy
 clang-format -i openxr-layer/src/*.cpp openxr-layer/src/*.h openxr-layer/tests/*.cpp
 ```
 

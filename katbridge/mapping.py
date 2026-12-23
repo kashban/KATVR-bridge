@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 
 def clamp(v: float, lo: float, hi: float) -> float:
-    return lo if v < lo else hi if v > hi else v
+    return lo if v < lo else hi if v > hi else v  # noqa: FURB136 (min/max turn NaN into lo)
 
 
 @dataclass
